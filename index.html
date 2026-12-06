@@ -51,9 +51,7 @@ body{
 
 #spacer{height:460vh; pointer-events:none}
 #stage{position:fixed; inset:0; z-index:0}
-#stage canvas{display:block; width:100%; height:100%; touch-action:pan-y; cursor:grab; user-select:none; -webkit-user-select:none}
-#stage canvas.dragging{cursor:grabbing}
-
+#stage canvas{display:block; width:100%; height:100%; touch-action:pan-y; cursor:pointer; user-select:none; -webkit-user-select:none}
 .vignette{position:fixed; inset:0; z-index:20; pointer-events:none;
   background:
     radial-gradient(ellipse 120% 90% at 50% 44%, transparent 52%, rgba(0,0,0,.52) 100%),
@@ -1103,8 +1101,8 @@ function applySize(){
 }
 
 /* ---------------- camera: ракурс из пульта + спуск при прокрутке ----------------
-   Параллакс от движения мыши убран: камера реагирует только на
-   прокрутку (спуск вниз), drag-орбиту, дрейф и значения пульта. */
+   Камера управляется ТОЛЬКО пультом: мышь/палец её не вращают.
+   Остальное — прокрутка страницы (спуск вниз), дрейф и значения пульта. */
 function updateCamera(dt){
   const k = 1 - Math.exp(-dt*4.5), ko = 1 - Math.exp(-dt*8);
   rig.p += (rig.pT - rig.p)*k;
@@ -1116,7 +1114,9 @@ function updateCamera(dt){
   const dist = camCfg.z * (portrait ? PORTRAIT_DIST_MUL : 1);
   const y = camCfg.y - DESCENT * rig.p * params.parallax; // только вниз
   tmpV.pos.set(camCfg.x, y, dist);
-  tmpV.tgt.set(0, y - 0.12, 0);
+  // цель сдвигается вместе с камерой по X: ось X — поперечный сдвиг вида,
+  // как у Y, а не разворот в сторону ячейки (этим занимается yaw)
+  tmpV.tgt.set(camCfg.x, y - 0.12, 0);
 
   tmpV.off.copy(tmpV.pos).sub(tmpV.tgt);
   tmpV.sph.setFromVector3(tmpV.off);
@@ -1230,27 +1230,21 @@ function cascade(){
     spawnBurst(ap.p, ap.d, 10, 1.5);
   }
 }
+/* Камера мышью/пальцем не управляется: клик по сцене только запускает разряд.
+   Ракурс задаётся исключительно пультом. */
 function wirePointer(){
   const cv = renderer.domElement;
-  let down=false, dragging=false, sx=0, sy=0, lx=0, ly=0, downT=0;
+  let sx=0, sy=0, downT=0, down=false;
   cv.addEventListener('pointerdown', e=>{
-    down=true; dragging=false; sx=lx=e.clientX; sy=ly=e.clientY; downT=performance.now();
-    try{ cv.setPointerCapture(e.pointerId); }catch(_){}
+    down=true; sx=e.clientX; sy=e.clientY; downT=performance.now();
   });
-  cv.addEventListener('pointermove', e=>{
-    if (!down) return; // движение мыши без нажатия камеру не трогает
-    const dx=e.clientX-lx, dy=e.clientY-ly; lx=e.clientX; ly=e.clientY;
-    if (!dragging && Math.abs(e.clientX-sx)+Math.abs(e.clientY-sy) > 5){ dragging=true; cv.classList.add('dragging'); }
-    if (dragging){
-      rig.yawT = clamp(rig.yawT - dx*0.0032, -0.65, 0.65);
-      if (e.pointerType !== 'touch') rig.pitchT = clamp(rig.pitchT - dy*0.0022, -0.32, 0.3);
-    }
+  cv.addEventListener('pointerup', e=>{
+    const tap = down && Math.abs(e.clientX-sx)+Math.abs(e.clientY-sy) < 8
+      && performance.now()-downT < 450;
+    down=false;
+    if (tap) cascade();
   });
-  cv.addEventListener('pointerup', ()=>{
-    if (down && !dragging && performance.now()-downT < 450) cascade();
-    down=false; dragging=false; cv.classList.remove('dragging');
-  });
-  cv.addEventListener('pointercancel', ()=>{ down=false; dragging=false; cv.classList.remove('dragging'); });
+  cv.addEventListener('pointercancel', ()=>{ down=false; });
   cv.addEventListener('contextmenu', e=>e.preventDefault());
 }
 function wireScroll(){

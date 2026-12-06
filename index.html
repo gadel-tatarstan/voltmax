@@ -260,6 +260,15 @@ input[type=range]:focus-visible{outline:2px solid var(--accent); outline-offset:
       <div class="cp-row"><div class="cp-top"><label for="cFov">Широкоугольность · FOV</label><output id="oFov">65°</output></div>
         <input type="range" id="cFov" min="25" max="100" step="1" value="65"></div>
     </div>
+    <div class="cp-group">
+      <div class="cp-glabel">Свет</div>
+      <div class="cp-row"><div class="cp-top"><label for="inBoltGlow">Свечение молний</label><output id="oBoltGlow">1.00×</output></div>
+        <input type="range" id="inBoltGlow" min="0" max="2.5" step="0.05" value="1"></div>
+      <div class="cp-row"><div class="cp-top"><label for="inFillGlow">Свечение заливки</label><output id="oFillGlow">1.22×</output></div>
+        <input type="range" id="inFillGlow" min="0" max="3" step="0.02" value="1.22"></div>
+      <div class="cp-row"><div class="cp-top"><label for="inFillSpread">Заливка · плотность</label><output id="oFillSpread">1.00×</output></div>
+        <input type="range" id="inFillSpread" min="0.5" max="2.2" step="0.02" value="1"></div>
+    </div>
     <div class="cp-actions">
       <button class="cp-btn" id="camReset">↺ Сброс</button>
       <button class="cp-btn primary" id="camCopy">⧉ Скопировать ракурс</button>
@@ -415,7 +424,10 @@ const params = {
   sparks: 1200,     // Искры
   bokeh: true,      // Боке — всегда включено
   parallax: 1.0,
-  drift: true
+  drift: true,
+  boltGlow: 1.0,    // сила свечения молний
+  fillGlow: 1.22,   // сила свечения заливки (uGlow)
+  fillSpread: 1.0   // плотность / размер размытия свечения заливки
 };
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 if (reducedMotion) params.drift = false;
@@ -424,6 +436,8 @@ let THREE, EffectComposer, RenderPass, UnrealBloomPass, OutputPass;
 let renderer, scene, camera, composer, bloomPass, clock;
 let cell, warmLight, rimLight, bgMat;
 let glassFresnelMat, fillMesh, fillMeshMat, fillSurf, fillSurfMat, fillLight;
+let fillGlowMat, glassFxMat, glassGroup, refractRT;
+let fillGlow, fillHalo, fillHaloMat;
 let fillStartT = 0, fillP = 0, fillDone = false;
 const FILL_DUR = 2.0;      // заполнение колбы
 const FILL_HOLD = 0.5;     // пауза перед разрядами
@@ -632,14 +646,15 @@ function boltColors(n, jitter){
   return arr;
 }
 /* Ореол: ширина (× толщины дуги), два слоя профиля, плотность спрайтов.
-   GLOW_ALPHA подобран по кадру так, чтобы сумма ядра при GLOW_STEPS=3
-   давала прежнюю яркость свечения. */
+   Шаг спрайтов должен быть заметно меньше радиуса яркого ядра, иначе
+   вдоль дуги проступают бусины; GLOW_ALPHA обратно пропорционален
+   плотности — сумма одинакова при любом GLOW_STEPS. */
 const GLOW_WIDTH = 9.5;
 const GLOW_CORE_R = 2.6 / 6.5;
 const GLOW_CORE_A = 0.20, GLOW_CORE_G = 1.9;
 const GLOW_WIDE_A = 0.085, GLOW_WIDE_G = 1.35;
-const GLOW_STEPS = 3;
-const GLOW_ALPHA = 2.3;
+const GLOW_STEPS = 12;
+const GLOW_ALPHA = 0.575;   // 2.3 * 3 / 12 — прежняя сумма при вчетверо плотном шаге
 /* Равномерная выборка точек вдоль дуги: t — доля пройденной длины.
    Ровный шаг важен: от него зависит, насколько ровно ложится свечение. */
 function samplePath(path, step){
@@ -949,7 +964,7 @@ const FILL_VERT = `
     gl_Position = projectionMatrix * mv;
   }`;
 const FILL_FRAG = `
-  uniform float uTime, uFill; uniform vec3 uHot, uDeep;
+  uniform float uTime, uFill, uGlow; uniform vec3 uHot, uDeep;
   varying vec2 vUv; varying vec3 vN; varying vec3 vV;
   void main(){
     vec3 N = normalize(vN), V = normalize(vV);
@@ -959,8 +974,10 @@ const FILL_FRAG = `
     float s1 = sin(vUv.x*47.0 + uTime*1.7 + sin(vUv.x*11.0 - uTime*0.7)*2.2);
     float s2 = sin(vUv.x*13.0 - uTime*1.1 + y*6.0);
     float streak = 0.84 + 0.11*s1 + 0.05*s2;
-    vec3 col = mix(uDeep, uHot, pow(y, 1.5)) * streak;
-    col += uHot * edge * 0.35;
+    vec3 col = mix(uDeep, uHot, pow(y, 2.2)) * streak;
+    col += uHot * edge * 0.45;
+    /* ядро светится выше 1.0 — его подхватывает bloom */
+    col *= uGlow * (1.0 + 0.5*edge);
     float a = clamp(0.86 + 0.14*y + 0.06*edge, 0.0, 1.0);
     gl_FragColor = vec4(col, a * smoothstep(0.0, 0.05, uFill));
   }`;
@@ -974,6 +991,66 @@ const SURF_FRAG = `
     float wob = 0.86 + 0.14*sin(atan(vUv.y-0.5, vUv.x-0.5)*5.0 + uTime*1.8);
     vec3 col = uHot * (0.85 + 1.3*(1.0 - d) + 1.1*ring) * wob;
     gl_FragColor = vec4(col, 0.62*rim*wob*smoothstep(0.0, 0.12, uFill));
+  }`;
+/* Свечение вокруг заливки: мягкая аддитивная оболочка внутри стекла. */
+const GLOW_FRAG = `
+  uniform float uTime, uFill, uGlow; uniform vec3 uHot;
+  varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+  void main(){
+    vec3 N = normalize(vN), V = normalize(vV);
+    float y = clamp(vUv.y, 0.0, 1.0);
+    float e = pow(1.0 - abs(dot(N, V)), 2.0);
+    float fl = 0.85 + 0.15*sin(uTime*2.2 + y*7.0) + 0.06*sin(uTime*5.3 - y*11.0);
+    float a = (0.06 + 0.26*e) * smoothstep(0.0, 0.14, uFill) * (0.5 + 0.5*y) * fl * uGlow;
+    gl_FragColor = vec4(uHot * a * 1.2, a * 0.45);
+  }`;
+/* Стекло: хроматическое преломление сцены.
+   Сцена снята в uScene без самого стекла, поэтому сквозь колбу видны
+   искажённые дуги. */
+const GLASSFX_VERT = `
+  varying vec3 vN; varying vec3 vV; varying vec2 vScr;
+  void main(){
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vN = normalize(normalMatrix * normal);
+    vV = normalize(-mv.xyz);
+    vec4 clip = projectionMatrix * mv;
+    vScr = clip.xy / clip.w * 0.5 + 0.5;
+    gl_Position = clip;
+  }`;
+const GLASSFX_FRAG = `
+  uniform sampler2D uScene; uniform float uRefract;
+  varying vec3 vN; varying vec3 vV; varying vec2 vScr;
+  void main(){
+    vec3 N = normalize(vN);
+    if (!gl_FrontFacing) N = -N;
+    vec3 V = normalize(vV);
+    float f = pow(1.0 - abs(dot(N, V)), 2.2);
+    /* преломление: по каналу свой показатель — цветная кайма на кромках */
+    vec3 iR = refract(-V, N, 1.0/1.46);
+    vec3 iG = refract(-V, N, 1.0/1.50);
+    vec3 iB = refract(-V, N, 1.0/1.55);
+    float k = uRefract * (0.35 + 0.65*f);
+    vec2 uv = vScr;
+    vec3 refr = vec3(
+      texture2D(uScene, uv + iR.xy*k).r,
+      texture2D(uScene, uv + iG.xy*k).g,
+      texture2D(uScene, uv + iB.xy*k).b
+    );
+    vec3 col = refr*(0.42 + 0.78*f);
+    float a = clamp(0.07 + 0.55*f, 0.0, 1.0);
+    gl_FragColor = vec4(col, a*0.8);
+  }`;
+/* Мягкий ореол заливки: радиальный билборд, видимый вокруг столба
+   (центр скрыт его глубиной). Размер ореола — это и есть размытие. */
+const FILLHALO_FRAG = `
+  uniform float uTime, uOpacity; uniform vec3 uHot;
+  varying vec2 vUv;
+  void main(){
+    vec2 q = (vUv - 0.5) * 2.0;
+    float d = clamp(length(q), 0.0, 1.0);
+    float a = pow(1.0 - d, 3.0) * uOpacity;
+    a *= 0.92 + 0.08*sin(uTime*1.7 + d*6.0);
+    gl_FragColor = vec4(uHot * a, a);
   }`;
 const GLASS_FRAG = `
   uniform vec3 uColor; uniform float uIntensity;
@@ -995,19 +1072,28 @@ function buildCell(){
     side:THREE.DoubleSide
   });
   const glass = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 72, 1, true), glassMat);
-  glass.renderOrder = 6; cell.add(glass);
+  glass.renderOrder = 6;
+  glassGroup = new THREE.Group(); cell.add(glassGroup); glassGroup.add(glass);
   glassFresnelMat = new THREE.ShaderMaterial({
     vertexShader:FILL_VERT, fragmentShader:GLASS_FRAG,
     uniforms:{ uColor:{value:new THREE.Color(0xffb347)}, uIntensity:{value:0.85} },
     transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, side:THREE.DoubleSide
   });
   const fres = new THREE.Mesh(new THREE.CylinderGeometry(r+0.004, r+0.004, h, 72, 1, true), glassFresnelMat);
-  fres.renderOrder = 7; cell.add(fres);
+  fres.renderOrder = 7; glassGroup.add(fres);
+  glassFxMat = new THREE.ShaderMaterial({
+    vertexShader:GLASSFX_VERT, fragmentShader:GLASSFX_FRAG,
+    uniforms:{ uScene:{value:null}, uRefract:{value:0.07} },
+    transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, side:THREE.DoubleSide
+  });
+  const glassFx = new THREE.Mesh(new THREE.CylinderGeometry(r+0.002, r+0.002, h, 72, 1, true), glassFxMat);
+  glassFx.renderOrder = 8; glassGroup.add(glassFx);
   /* --- светящийся элемент внутри --- */
   fillMeshMat = new THREE.ShaderMaterial({
     vertexShader:FILL_VERT, fragmentShader:FILL_FRAG,
     uniforms:{ uTime:{value:0}, uFill:{value:0},
-      uHot:{value:new THREE.Color(0xffc21a)}, uDeep:{value:new THREE.Color(0xff8a10)} },
+      uHot:{value:new THREE.Color(0xffc21a)}, uDeep:{value:new THREE.Color(0xff8a10)},
+      uGlow:{value:1.22} },
     transparent:true, depthWrite:true, side:THREE.DoubleSide
   });
   fillMesh = new THREE.Mesh(new THREE.CylinderGeometry(r*0.90, r*0.90, FILL_MAX, 64, 1, true), fillMeshMat);
@@ -1022,6 +1108,24 @@ function buildCell(){
   fillSurf = new THREE.Mesh(new THREE.CircleGeometry(r*0.90, 64), fillSurfMat);
   fillSurf.rotation.x = -Math.PI/2; fillSurf.position.y = FILL_BASE; fillSurf.renderOrder = 5;
   cell.add(fillSurf);
+  fillGlowMat = new THREE.ShaderMaterial({
+    vertexShader:FILL_VERT, fragmentShader:GLOW_FRAG,
+    uniforms:{ uTime:{value:0}, uFill:{value:0},
+      uHot:{value:new THREE.Color(0xffc21a)}, uGlow:{value:1} },
+    transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, side:THREE.DoubleSide
+  });
+  fillGlow = new THREE.Mesh(new THREE.CylinderGeometry(r*1.08, r*1.08, FILL_MAX, 48, 1, true), fillGlowMat);
+  fillGlow.position.y = FILL_BASE; fillGlow.scale.y = 0.0001; fillGlow.renderOrder = 3;
+  cell.add(fillGlow);
+  fillHaloMat = new THREE.ShaderMaterial({
+    vertexShader:`varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+    fragmentShader:FILLHALO_FRAG,
+    uniforms:{ uTime:{value:0}, uOpacity:{value:0.22}, uHot:{value:new THREE.Color(0xffc21a)} },
+    transparent:true, depthWrite:false, blending:THREE.AdditiveBlending
+  });
+  fillHalo = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), fillHaloMat);
+  fillHalo.renderOrder = 9; fillHalo.visible = false;
+  scene.add(fillHalo);
   fillLight = new THREE.PointLight(0xffb020, 0, 9, 2);
   fillLight.position.set(0, FILL_BASE, 0); cell.add(fillLight);
   /* --- металл: тонкие ободы и плоские торцы, как у li-ion --- */
@@ -1050,8 +1154,25 @@ function updateFill(dt){
     fillSurf.scale.setScalar(0.35 + 0.65*smooth01(fillP*1.4));
     fillSurfMat.uniforms.uTime.value = t;
     fillSurfMat.uniforms.uFill.value = fillP;
+    fillGlow.scale.y = Math.max(0.0001, fillP);
+    fillGlow.position.y = FILL_BASE + hh*0.5;
+    fillGlowMat.uniforms.uTime.value = t;
+    fillGlowMat.uniforms.uFill.value = fillP;
+    /* сила и плотность свечения заливки: яркость — uGlow и оболочка,
+       размытие — размер мягкого ореола вокруг столба субстанции */
+    const gk = params.fillGlow / 1.22;
+    fillMeshMat.uniforms.uGlow.value = params.fillGlow;
+    fillGlowMat.uniforms.uGlow.value = gk;
+    /* плотность = размер размытия: мягкий ореол вокруг столба */
+    const sp = params.fillSpread;
+    fillHalo.visible = fillP > 0.001;
+    fillHalo.scale.set(3.0*sp, Math.max(0.6, hh + 1.4*sp), 1);
+    fillHalo.position.set(0, FILL_BASE + hh*0.5, 0);
+    fillHalo.quaternion.copy(camera.quaternion);
+    fillHaloMat.uniforms.uTime.value = t;
+    fillHaloMat.uniforms.uOpacity.value = 0.22*fillP;
     fillLight.position.y = FILL_BASE + hh;
-    fillLight.intensity = 20*fillP + 4*Math.sin(t*3.1)*fillP;
+    fillLight.intensity = (26*fillP + 5*Math.sin(t*3.1)*fillP) * gk;
   }
   if (!fillDone && t - fillStartT >= FILL_DUR + FILL_HOLD){
     fillDone = true;
@@ -1246,6 +1367,7 @@ function recolor(){
     fillMeshMat.uniforms.uDeep.value.copy(c2).multiplyScalar(0.34);
     fillSurfMat.uniforms.uHot.value.copy(c2).multiplyScalar(1.5);
     glassFresnelMat.uniforms.uColor.value.copy(c2).multiplyScalar(0.9);
+    fillGlowMat.uniforms.uHot.value.copy(c2).multiplyScalar(1.2);
     fillLight.color.copy(c2);
   }
 }
@@ -1265,6 +1387,7 @@ function applySize(){
   renderer.setPixelRatio(pr); renderer.setSize(W, H);
   composer.setPixelRatio(pr); composer.setSize(W, H);
   camera.aspect = W/H; camera.updateProjectionMatrix();
+  if (refractRT) refractRT.setSize(Math.max(2, Math.floor(W*pr)), Math.max(2, Math.floor(H*pr)));
   maxScroll = Math.max(1, document.documentElement.scrollHeight - H);
 }
 
@@ -1357,6 +1480,7 @@ function updateBolts(dt){
       I += b.spikeAmp * Math.exp(-ds*10) * (ds<0.02 ? ds/0.02 : 1) * fl;
     }
     I *= b.gain * smooth01((t - b.birth)/0.5);
+    I *= params.boltGlow;
     b.mat.uniforms.uIntensity.value = I;
     for (const h of b.halos) h.mat.uniforms.uIntensity.value = I;
   }
@@ -1457,6 +1581,23 @@ function wireCameraUI(){
       fill(inp); readout();
     });
   }
+  /* эффекты: свечение молний, свечение и плотность заливки */
+  const fxDefs = [
+    ['inBoltGlow','oBoltGlow','boltGlow',   v=>v.toFixed(2)+'×'],
+    ['inFillGlow','oFillGlow','fillGlow',   v=>v.toFixed(2)+'×'],
+    ['inFillSpread','oFillSpread','fillSpread', v=>v.toFixed(2)+'×']
+  ];
+  for (const [id, out, key, fmt] of fxDefs){
+    const inp = $('#'+id);
+    inp.value = params[key];
+    $('#'+out).textContent = fmt(params[key]);
+    fill(inp);
+    inp.addEventListener('input', ()=>{
+      params[key] = parseFloat(inp.value);
+      $('#'+out).textContent = fmt(params[key]);
+      fill(inp);
+    });
+  }
   $('#camReset').addEventListener('click', ()=>{
     Object.assign(camCfg, CAM_DEFAULTS);
     rig.yawT = 0; rig.pitchT = 0;
@@ -1554,6 +1695,17 @@ function wireUI(){
 ============================================================ */
 
 /* ---------------- main loop ---------------- */
+/* Препасс: снимаем сцену без стекла, чтобы стекло могло её преломить
+   (сквозь колбу видны искажённые молнии). */
+function renderGlassPrepass(){
+  if (!refractRT || !glassGroup || !glassFxMat) return;
+  glassGroup.visible = false;
+  renderer.setRenderTarget(refractRT);
+  renderer.clear();
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(null);
+  glassGroup.visible = true;
+}
 function loop(){
   requestAnimationFrame(loop);
   const dt = clamp(clock.getDelta(), 0.0001, 0.05);
@@ -1565,6 +1717,7 @@ function loop(){
   emberMat.uniforms.uTime.value = t;
   bokehMat.uniforms.uTime.value = t;
   bgMat.uniforms.uTime.value = t;
+  renderGlassPrepass();
   composer.render();
 }
 
@@ -1629,6 +1782,13 @@ async function boot(){
     bloomPass = new UnrealBloomPass(new THREE.Vector2(W, H), params.bloom, 0.55, 0.85);
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
+
+    refractRT = new THREE.WebGLRenderTarget(2, 2, {
+      type: isGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+      depthBuffer: true, samples: 0
+    });
+    if (glassFxMat) glassFxMat.uniforms.uScene.value = refractRT.texture;
 
     wirePointer(); wireScroll(); wireCameraUI();
     applySize();

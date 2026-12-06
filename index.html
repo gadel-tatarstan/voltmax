@@ -70,8 +70,31 @@ body{
   background:rgba(11,13,20,.82); backdrop-filter:blur(16px); -webkit-backdrop-filter:blur(16px);
   border:1px solid var(--line-mix); border-radius:16px;
   box-shadow:0 12px 44px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.05);
-  overflow:hidden}
-.cp-head{display:flex; align-items:center; gap:9px; padding:13px 15px; flex:none;
+  overflow:hidden;
+  transition:width .3s cubic-bezier(.4,0,.2,1), height .3s cubic-bezier(.4,0,.2,1),
+    border-radius .3s cubic-bezier(.4,0,.2,1), box-shadow .3s ease, background .3s ease}
+/* --- сворачивание пульта в круглый бейдж в углу --- */
+.cp-toggle{position:absolute; top:10px; right:10px; z-index:2;
+  width:28px; height:28px; padding:0; display:grid; place-items:center;
+  cursor:pointer; color:var(--accent); background:rgba(255,255,255,.03);
+  border:1px solid var(--line-mix); border-radius:50%; transition:.18s}
+.cp-toggle:hover{background:var(--acc-soft); border-color:var(--accent); box-shadow:0 0 14px var(--acc-soft)}
+.cp-toggle:active{transform:scale(.94)}
+.cp-toggle:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+.cp-toggle svg{width:15px; height:15px; display:block}
+.cp-toggle .cp-ico-o{display:none}
+#camPanel.collapsed{top:auto; bottom:14px; width:54px; height:54px; border-radius:50%; cursor:pointer;
+  background:rgba(11,13,20,.9);
+  box-shadow:0 10px 30px rgba(0,0,0,.6), 0 0 20px var(--acc-soft), inset 0 1px 0 rgba(255,255,255,.06)}
+#camPanel.collapsed:hover{box-shadow:0 10px 30px rgba(0,0,0,.6), 0 0 28px var(--acc-glow), inset 0 1px 0 rgba(255,255,255,.08)}
+#camPanel.collapsed .cp-head,
+#camPanel.collapsed .cp-scroll{display:none}
+#camPanel.collapsed .cp-toggle{inset:0; width:auto; height:auto; border:none; background:transparent; box-shadow:none}
+#camPanel.collapsed .cp-toggle:hover{background:var(--acc-soft)}
+#camPanel.collapsed .cp-toggle svg{width:20px; height:20px}
+#camPanel.collapsed .cp-toggle .cp-ico-x{display:none}
+#camPanel.collapsed .cp-toggle .cp-ico-o{display:block}
+.cp-head{display:flex; align-items:center; gap:9px; padding:13px 46px 13px 15px; flex:none;
   font-weight:800; font-size:11px; letter-spacing:.18em; color:var(--hot);
   border-bottom:1px solid var(--line-mix)}
 .cp-dot{width:7px; height:7px; border-radius:50%; background:var(--accent);
@@ -153,6 +176,7 @@ input[type=range]:focus-visible{outline:2px solid var(--accent); outline-offset:
 
 @media (max-width:860px){
   #camPanel{left:10px; right:10px; top:auto; bottom:10px; width:auto; max-height:42vh; border-radius:14px}
+  #camPanel.collapsed{left:auto; right:10px; bottom:10px; width:54px; height:54px; max-height:none; border-radius:50%}
   #toast{bottom:calc(42vh + 20px)}
 }
 @media (prefers-reduced-motion:reduce){
@@ -201,8 +225,20 @@ input[type=range]:focus-visible{outline:2px solid var(--accent); outline-offset:
 <!-- Пульт камеры: выбор ракурса (положение XYZ, вращение, широкоугольность).
      Кнопка «Скопировать ракурс» отдаёт точные значения для фиксации. -->
 <aside id="camPanel" role="region" aria-label="Настройки камеры">
+  <button class="cp-toggle" id="camToggle" type="button" aria-expanded="true"
+          aria-controls="camBody" aria-label="Свернуть настройки камеры" title="Свернуть настройки камеры">
+    <svg class="cp-ico cp-ico-x" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+         stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M8 4l6 6-6 6"/></svg>
+    <svg class="cp-ico cp-ico-o" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="2" stroke-linecap="round" aria-hidden="true">
+      <path d="M3 7h9M19 7h2M3 12h3M13 12h8M3 17h9M19 17h2"/>
+      <circle cx="15" cy="7" r="2.2" fill="currentColor" stroke="none"/>
+      <circle cx="9" cy="12" r="2.2" fill="currentColor" stroke="none"/>
+      <circle cx="15" cy="17" r="2.2" fill="currentColor" stroke="none"/></svg>
+  </button>
   <div class="cp-head"><span class="cp-dot"></span>КАМЕРА · РАКУРС</div>
-  <div class="cp-scroll">
+  <div class="cp-scroll" id="camBody">
     <div class="cp-group">
       <div class="cp-glabel">Положение</div>
       <div class="cp-row"><div class="cp-top"><label for="cX">X · влево / вправо</label><output id="oX">0.00</output></div>
@@ -1284,6 +1320,19 @@ function wireCameraUI(){
     if (navigator.clipboard && navigator.clipboard.writeText){
       navigator.clipboard.writeText(txt).then(done).catch(fallback);
     } else fallback();
+  });
+  /* сворачивание пульта в круглый бейдж в углу */
+  const camPanel = $('#camPanel'), camToggle = $('#camToggle');
+  const setCollapsed = collapsed=>{
+    camPanel.classList.toggle('collapsed', collapsed);
+    camToggle.setAttribute('aria-expanded', String(!collapsed));
+    const label = collapsed ? 'Развернуть настройки камеры' : 'Свернуть настройки камеры';
+    camToggle.setAttribute('aria-label', label);
+    camToggle.title = label;
+  };
+  camToggle.addEventListener('click', e=>{
+    e.stopPropagation();
+    setCollapsed(!camPanel.classList.contains('collapsed'));
   });
   sync();
 }

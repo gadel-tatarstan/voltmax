@@ -782,7 +782,7 @@ function mainSpecs(count){
     {a:30,  z:0.95, len:9.0,  y:1.2},
     {a:8,   z:-0.15,len:10.0, y:0.6},
     {a:-12, z:0.25, len:9.0,  y:0.2},
-    {a:-18, z:1.50, len:7.5,  y:-1.20, fwd:true},
+    {a:-18, z:1.50, len:7.5,  y:-1.20, fwd:true, wrap:true, hug:1.9, hugY:0.45},
     {a:-38, z:1.70, len:8.0,  y:-1.35, fwd:true},
     {a:-142,z:1.50, len:7.5,  y:-1.35, fwd:true},
     {a:-158,z:0.45, len:8.5,  y:-1.05}
@@ -804,19 +804,36 @@ function mainSpecs(count){
    растворяется так же, как и кончик. */
 function wrapBoltPath(a, s, dir, len, rng){
   const rShell = 0.845;            // чуть выше поверхности корпуса
-  const hug = 1.05;                // сколько радиан обхватывает
-  const N = 22, pts = [];
+  const hug = s.hug || 1.05;       // сколько радиан обхватывает
+  const hugY = s.hugY || 0.15;     // насколько по высоте сползает
+  const N = 22, pts = [], anchors = [];
   for (let j=0;j<=N;j++){
     const f = j/N, sm = f*f*(3-2*f);
     const az = a + hug*(1-sm);                       // начало — дальше по окружности
     const r = rShell + 0.10*Math.pow(f,3) + (rng()*2-1)*0.012;
-    const y = s.y - 0.15*(1-sm) + (rng()*2-1)*0.022;  // и чуть ниже, поднимаясь к исходу
+    const y = s.y + hugY*(1-sm) + (rng()*2-1)*0.022;   // и выше, спускаясь к исходу
     pts.push(new THREE.Vector3(Math.cos(az)*r, y, Math.sin(az)*r).applyMatrix4(cell.matrixWorld));
+    anchors.push({az, y});
   }
   const takeoff = pts[pts.length-1];
   const tail = buildPath(takeoff, takeoff.clone().addScaledVector(dir, len*0.92), 0.20, 6, rng);
   const path = pts.concat(tail.slice(1));
-  return { path, fadeIn: pts.length / path.length };
+  /* короче половины обхвата: видимая часть дуги остаётся в полную толщину */
+  return { path, fadeIn: 0.55 * pts.length / path.length, anchors };
+}
+/* Короткое ответвление, бегущее по оболочке: дуга по азимуту
+   с лёгким дрейфом по высоте и шумом по всем осям. */
+function shellBranchPath(az0, y0, dAz, dy, rng){
+  const rShell = 0.845;
+  const N = 14, pts = [];
+  for (let j=0;j<=N;j++){
+    const f = j/N, sm = f*f*(3-2*f);
+    const az = az0 + dAz*sm + (rng()*2-1)*0.03;
+    const y = y0 + dy*sm + (rng()*2-1)*0.02;
+    const r = rShell + (rng()*2-1)*0.012;
+    pts.push(new THREE.Vector3(Math.cos(az)*r, y, Math.sin(az)*r).applyMatrix4(cell.matrixWorld));
+  }
+  return pts;
 }
 function disposeField(){
   for (const b of bolts){
@@ -857,6 +874,20 @@ function buildField(){
     mainEnd = Math.max(mainEnd, delay + dur);
     makeBolt(path, {width:0.045*(0.8+rng()*0.5), gain:0.9+rng()*0.25, delay, dur, jitter:rng(), fadeIn:main.fadeIn});
     attachPoints.push({p:path[0], d:dir});   // искры — у настоящего начала дуги
+    /* Небольшие ответвления, сбегающие с обхвата по поверхности */
+    if (main.anchors){
+      const nb2 = 3;
+      for (let k=0;k<nb2;k++){
+        const anc = main.anchors[Math.round((0.15 + rng()*0.65)*(main.anchors.length-1))];
+        const dAz = 0.26 + rng()*0.34;                     // вдоль поверхности, от исхода
+        const y1 = clamp(anc.y + (rng()*2-1)*0.55, -1.45, 1.45);
+        const brPath = shellBranchPath(anc.az, anc.y, dAz, y1 - anc.y, rng);
+        const bD = delay + (0.25 + rng()*0.45)*dur, bT = (0.4 + rng()*0.3) / GROWTH_SPEED;
+        maxEnd = Math.max(maxEnd, bD + bT);
+        makeBolt(brPath, {width:0.016 + rng()*0.007, gain:0.66 + rng()*0.22,
+          delay:bD, dur:bT, jitter:rng(), isBranch:true, fadeIn:0.3});
+      }
+    }
     const nb = 2 + Math.floor(rng()*3);
     const fracs = []; for (let k=0;k<nb;k++) fracs.push(0.18 + rng()*0.54);
     fracs.sort((x,y)=>x-y);

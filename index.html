@@ -953,8 +953,7 @@ function buildField(){
    Корпус — стеклянная колба li-ion: плоские торцы без пипки,
    внутри светящийся элемент, который заполняет её снизу вверх. */
 const FILL_BASE = -CELL_H/2 + 0.035;              // дно колбы
-const FILL_MAX = CELL_H*0.52;                     // высота заливки: до половины колбы
-                                                  // остаётся видимая поверхность с мениском
+const FILL_MAX = CELL_H*0.97 - 0.001;             // высота заливки: до самого торца
 const FILL_VERT = `
   varying vec2 vUv; varying vec3 vN; varying vec3 vV;
   void main(){
@@ -1013,9 +1012,8 @@ const FILL_FRAG = `
   }`;
 const SURF_VERT = `
   uniform float uTime, uWave;
-  varying vec2 vUv; varying float vRad;
+  varying float vRad;
   void main(){
-    vUv = uv;
     vec3 p = position;
     float ang = atan(p.z, p.x);
     float rip = sin(p.x*5.2 + uTime*1.8)*0.55
@@ -1026,25 +1024,15 @@ const SURF_VERT = `
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
   }`;
 const SURF_FRAG = `
-  uniform float uTime, uFill, uRadius; uniform vec3 uHot, uDeep;
-  varying vec2 vUv; varying float vRad;
+  uniform float uFill, uRadius, uOpacity; uniform vec3 uHot;
+  varying float vRad;
   void main(){
     float d = clamp(vRad / uRadius, 0.0, 1.0);
-    float ang = vUv.x * 6.2831853;
-    float t = uTime;
-    /* мениск: тонкая яркая кромка, где жидкость липнет к стеклу */
+    /* поверхность однотонная; мениск — только по кромке у стекла */
     float rim = smoothstep(0.93, 1.0, d);
-    float rimHot = pow(d, 22.0);
-    /* волна-блик, медленно перекатывающаяся по поверхности */
-    float waveLine = 0.56 + 0.30*sin(ang*2.0 + t*0.85 + sin(ang*3.0)*0.7);
-    float band = smoothstep(0.09, 0.0, abs(d - waveLine));
-    /* лёгкая рябь от колыхания объёма */
-    float rings = 0.5 + 0.5*sin(d*26.0 - t*2.2 + sin(ang*4.0)*1.6);
-    rings = pow(rings, 3.0) * smoothstep(0.3, 0.95, d) * 0.22;
-    vec3 col = mix(uDeep, uHot, 0.45 + 0.55*band) * (0.52 + 0.5*band + 0.7*rimHot + rings);
-    col += uHot * rim * 0.9;
-    /* поверхность закрывает горловину: сквозь неё не видно пустой колбы */
-    float a = clamp(0.86 + 0.14*band + 0.12*rim, 0.0, 1.0) * smoothstep(0.0, 0.12, uFill);
+    vec3 col = uHot * (1.0 + 0.35*rim);
+    /* диск закрывает горловину: сквозь него не видно пустой колбы */
+    float a = (0.96 + 0.04*rim) * uOpacity * smoothstep(0.0, 0.12, uFill);
     gl_FragColor = vec4(col, a);
   }`;
 /* Свечение вокруг заливки: мягкая аддитивная оболочка внутри стекла. */
@@ -1159,7 +1147,7 @@ function buildCell(){
   fillSurfMat = new THREE.ShaderMaterial({
     vertexShader:SURF_VERT, fragmentShader:SURF_FRAG,
     uniforms:{ uTime:{value:0}, uFill:{value:0}, uWave:{value:0.045}, uRadius:{value:r*0.96},
-      uHot:{value:new THREE.Color(0xfff0a0)}, uDeep:{value:new THREE.Color(0xffcc12)} },
+      uOpacity:{value:0}, uHot:{value:new THREE.Color(0xfff0a0)} },
     transparent:true, depthWrite:true, side:THREE.DoubleSide
   });
   /* диск с радиальной сеткой — чтобы поверхность могла колыхаться */
@@ -1225,11 +1213,15 @@ function updateFill(dt){
     fillMeshMat.uniforms.uTime.value = t;
     fillMeshMat.uniforms.uFill.value = fillP;
     fillSurf.position.y = FILL_BASE + hh;
-    const ss = 0.35 + 0.65*smooth01(fillP*1.4);
-    fillSurf.scale.set(ss, 1, ss);
     fillSurfMat.uniforms.uTime.value = t;
     fillSurfMat.uniforms.uFill.value = fillP;
-    fillSurfMat.uniforms.uWave.value = 0.045*fillP;
+    /* поверхность появляется из прозрачности; волна затихает к полной колбе */
+    fillSurfMat.uniforms.uOpacity.value = smooth01(clamp(fillP/0.2, 0, 1));
+    /* волна затихает к полной колбе; амплитуда растёт с глубиной */
+    const calm = 1.0 - smooth01(clamp((fillP - 0.78)/0.22, 0, 1));
+    fillSurfMat.uniforms.uWave.value = 0.045*fillP*calm;
+    /* у столба волна в локальных координатах: scale.y = fillP */
+    fillMeshMat.uniforms.uWave.value = 0.045*calm;
     fillGlow.scale.y = Math.max(0.0001, fillP);
     fillGlow.position.y = FILL_BASE + hh*0.5;
     fillGlowMat.uniforms.uTime.value = t;
@@ -1445,8 +1437,7 @@ function recolor(){
     const deep = new THREE.Color().setRGB(c2.r*0.34, c2.g*0.30, 0.0);
     fillMeshMat.uniforms.uHot.value.copy(hot);
     fillMeshMat.uniforms.uDeep.value.copy(deep);
-    fillSurfMat.uniforms.uHot.value.setRGB(c2.r*1.25, c2.g*1.05, 0.22);
-    fillSurfMat.uniforms.uDeep.value.setRGB(c2.r*0.9, c2.g*0.6, 0.05);
+    fillSurfMat.uniforms.uHot.value.setRGB(c2.r*0.90, c2.g*0.72, 0.02);
     glassFresnelMat.uniforms.uColor.value.copy(c2).multiplyScalar(0.9);
     fillGlowMat.uniforms.uHot.value.setRGB(c2.r*0.9, c2.g*0.42, 0.0);
     fillLight.color.setRGB(c2.r, c2.g*0.55, 0.02);

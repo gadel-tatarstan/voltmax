@@ -108,6 +108,14 @@ body{
 .cp-glabel{font-size:9px; font-weight:800; letter-spacing:.3em; text-transform:uppercase;
   color:var(--accent); margin-bottom:8px; opacity:.9}
 .cp-row{margin-bottom:9px}
+.cp-color{display:flex; justify-content:space-between; align-items:center; gap:10px}
+.cp-color label{font-size:11.5px; font-weight:700; color:var(--hot); letter-spacing:.03em}
+input[type=color]{-webkit-appearance:none; appearance:none; width:52px; height:22px; padding:0;
+  border:1px solid var(--line-mix); border-radius:6px; background:transparent; cursor:pointer}
+input[type=color]::-webkit-color-swatch-wrapper{padding:2px}
+input[type=color]::-webkit-color-swatch{border:none; border-radius:4px}
+input[type=color]::-moz-color-swatch{border:none; border-radius:4px}
+input[type=color]:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
 .cp-top{display:flex; justify-content:space-between; align-items:baseline; margin-bottom:4px}
 .cp-top label{font-size:11.5px; font-weight:700; color:var(--hot); letter-spacing:.03em}
 .cp-top output{font-size:10.5px; font-weight:800; color:var(--accent);
@@ -128,7 +136,10 @@ input[type=range]::-moz-range-thumb{width:13px; height:13px; border-radius:50%;
   background:radial-gradient(circle at 35% 35%, var(--hot), var(--accent));
   box-shadow:0 0 8px var(--acc-glow)}
 input[type=range]:focus-visible{outline:2px solid var(--accent); outline-offset:4px; border-radius:6px}
-.cp-actions{display:grid; grid-template-columns:1fr 1.4fr; gap:7px; padding-top:10px}
+.cp-actions{position:sticky; bottom:-12px; z-index:3; display:grid; grid-template-columns:1fr 1fr; gap:7px;
+  margin:0 -15px -12px; padding:10px 15px 12px;
+  background:linear-gradient(180deg, rgba(11,13,20,.80), rgba(11,13,20,.97) 38%)}
+.cp-btn.primary{grid-column:1/-1}
 .cp-btn{font-family:'Manrope'; font-size:10.5px; font-weight:800; letter-spacing:.05em;
   cursor:pointer; color:var(--hot); background:transparent;
   border:1px solid var(--line-mix); border-radius:9px; padding:10px 4px; transition:.18s}
@@ -262,6 +273,10 @@ input[type=range]:focus-visible{outline:2px solid var(--accent); outline-offset:
     </div>
     <div class="cp-group">
       <div class="cp-glabel">Свет</div>
+      <div class="cp-row cp-color"><label for="inBoltColor">Цвет молнии</label>
+        <input type="color" id="inBoltColor" value="#ffaa22" aria-label="Цвет молнии"></div>
+      <div class="cp-row cp-color"><label for="inGlowColor">Цвет свечения</label>
+        <input type="color" id="inGlowColor" value="#ffaa22" aria-label="Цвет свечения молнии"></div>
       <div class="cp-row"><div class="cp-top"><label for="inBoltGlow">Свечение молний</label><output id="oBoltGlow">1.00×</output></div>
         <input type="range" id="inBoltGlow" min="0" max="2.5" step="0.05" value="1"></div>
       <div class="cp-row"><div class="cp-top"><label for="inFillGlow">Свечение заливки</label><output id="oFillGlow">1.22×</output></div>
@@ -269,11 +284,12 @@ input[type=range]:focus-visible{outline:2px solid var(--accent); outline-offset:
       <div class="cp-row"><div class="cp-top"><label for="inFillSpread">Заливка · плотность</label><output id="oFillSpread">1.00×</output></div>
         <input type="range" id="inFillSpread" min="0.5" max="2.2" step="0.02" value="1"></div>
     </div>
+    <code id="camReadout"></code>
     <div class="cp-actions">
       <button class="cp-btn" id="camReset">↺ Сброс</button>
-      <button class="cp-btn primary" id="camCopy">⧉ Скопировать ракурс</button>
+      <button class="cp-btn" id="camCopy">⧉ Скопировать ракурс</button>
+      <button class="cp-btn primary" id="camReplay">⚡ ПЕРЕЗАПУСК АНИМАЦИИ</button>
     </div>
-    <code id="camReadout"></code>
   </div>
 </aside>
 
@@ -418,7 +434,9 @@ const params = {
   bolts: 11,        // Дуги
   width: 1.0,       // Толщина
   flicker: 0.5,     // Мерцание 50%
-  hue: '#ffaa22',   // Цвет — без изменений
+  hue: '#ffaa22',   // цвет сцены (жидкость, искры, свет)
+  boltColor: '#ffaa22',  // цвет тела молнии
+  glowColor: '#ffaa22',  // цвет свечения молнии
   bloom: 0.15,      // Свечение
   fog: 0.050,       // Туман
   sparks: 1200,     // Искры
@@ -439,7 +457,8 @@ let glassFresnelMat, fillMesh, fillMeshMat, fillSurf, fillSurfMat, fillLight;
 let fillGlowMat, glassFxMat, glassGroup, refractRT;
 let fillGlow, fillHalo, fillHaloMat;
 let fillStartT = 0, fillP = 0, fillDone = false;
-const FILL_DUR = 2.0;      // заполнение колбы
+const FILL_DUR = 2.6;      // заполнение колбы (+30% к прежнему темпу)
+const WAVE_AMP = 0.0585;   // амплитуда волны поверхности (+30%)
 const FILL_HOLD = 0.5;     // пауза перед разрядами
 const CELL_H = 3.3, CELL_R = 0.82;   // размеры корпуса
 let fieldGroup, bolts = [], attachPoints = [];
@@ -601,10 +620,9 @@ varying vec3 vDir;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 void main(){
   vec3 d = normalize(vDir);
-  vec3 col = mix(vec3(0.010, 0.011, 0.016), vec3(0.052, 0.062, 0.085),
-    pow(max(dot(d, normalize(vec3(-0.35, 0.30, -0.85))), 0.0), 1.6));
+  /* холодный серо-синий купол убран: там тьма. Тёплый оттенок позади камеры оставлен. */
+  vec3 col = vec3(0.006, 0.006, 0.007);
   col += vec3(0.115, 0.05, 0.009) * pow(max(dot(d, normalize(vec3(0.55, -0.5, 0.35))), 0.0), 2.5) * (0.85 + 0.15 * sin(uTime * 0.3));
-  col += vec3(0.012, 0.015, 0.022) * smoothstep(-0.6, 0.9, d.y) * 0.5;
   col *= 0.96 + 0.08 * hash(d.xy * 40.0 + uTime * 0.02);
   col += (hash(gl_FragCoord.xy) - 0.5) * 0.006;
   gl_FragColor = vec4(col, 1.0);
@@ -634,9 +652,25 @@ function buildPath(a, b, rough, levels, rng){
   return pts;
 }
 function boltColors(n, jitter){
-  const h = hueHSL();
-  const root = new THREE.Color().setHSL(h, 0.45, 0.90);
-  const tip = new THREE.Color().setHSL(h - 0.02*jitter, 1.0, 0.50);
+  /* цвет тела молнии: насыщенность из выбранного оттенка, яркость прежняя */
+  const hsl = {h:0,s:0,l:0}; new THREE.Color(params.boltColor).getHSL(hsl);
+  const s = clamp(hsl.s, 0, 1);
+  const root = new THREE.Color().setHSL(hsl.h, Math.min(0.85, 0.12 + s*0.33), 0.90);
+  const tip = new THREE.Color().setHSL(hsl.h - 0.02*jitter, Math.min(1, 0.25 + s*0.75), 0.50);
+  const arr = new Float32Array(n*3), c = new THREE.Color();
+  for (let i=0;i<n;i++){
+    const heat = Math.pow(1 - i/(n-1), 1.5);
+    c.copy(tip).lerp(root, heat);
+    arr[i*3]=c.r; arr[i*3+1]=c.g; arr[i*3+2]=c.b;
+  }
+  return arr;
+}
+function glowColors(n, jitter){
+  /* свечение молнии: своя окраска, корень ореола чуть выше по свету */
+  const hsl = {h:0,s:0,l:0}; new THREE.Color(params.glowColor).getHSL(hsl);
+  const s = clamp(hsl.s, 0, 1);
+  const root = new THREE.Color().setHSL(hsl.h, Math.min(0.85, 0.10 + s*0.35), 0.92);
+  const tip = new THREE.Color().setHSL(hsl.h - 0.02*jitter, Math.min(1, 0.25 + s*0.75), 0.50);
   const arr = new Float32Array(n*3), c = new THREE.Color();
   for (let i=0;i<n;i++){
     const heat = Math.pow(1 - i/(n-1), 1.5);
@@ -1134,7 +1168,7 @@ function buildCell(){
   /* --- светящийся элемент внутри --- */
   fillMeshMat = new THREE.ShaderMaterial({
     vertexShader:FILL_LIQ_VERT, fragmentShader:FILL_FRAG,
-    uniforms:{ uTime:{value:0}, uFill:{value:0}, uWave:{value:0.045},
+    uniforms:{ uTime:{value:0}, uFill:{value:0}, uWave:{value:WAVE_AMP},
       uHot:{value:new THREE.Color(0xff8200)}, uDeep:{value:new THREE.Color(0x9e4500)},
       uGlow:{value:1.22} },
     /* только передняя стенка: иначе задняя смешивается с передней
@@ -1146,7 +1180,7 @@ function buildCell(){
   cell.add(fillMesh);
   fillSurfMat = new THREE.ShaderMaterial({
     vertexShader:SURF_VERT, fragmentShader:SURF_FRAG,
-    uniforms:{ uTime:{value:0}, uFill:{value:0}, uWave:{value:0.045}, uRadius:{value:r*0.96},
+    uniforms:{ uTime:{value:0}, uFill:{value:0}, uWave:{value:WAVE_AMP}, uRadius:{value:r*0.96},
       uOpacity:{value:0}, uHot:{value:new THREE.Color(0xfff0a0)} },
     transparent:true, depthWrite:true, side:THREE.DoubleSide
   });
@@ -1219,9 +1253,9 @@ function updateFill(dt){
     fillSurfMat.uniforms.uOpacity.value = smooth01(clamp(fillP/0.2, 0, 1));
     /* волна затихает к полной колбе; амплитуда растёт с глубиной */
     const calm = 1.0 - smooth01(clamp((fillP - 0.78)/0.22, 0, 1));
-    fillSurfMat.uniforms.uWave.value = 0.045*fillP*calm;
+    fillSurfMat.uniforms.uWave.value = WAVE_AMP*fillP*calm;
     /* у столба волна в локальных координатах: scale.y = fillP */
-    fillMeshMat.uniforms.uWave.value = 0.045*calm;
+    fillMeshMat.uniforms.uWave.value = WAVE_AMP*calm;
     fillGlow.scale.y = Math.max(0.0001, fillP);
     fillGlow.position.y = FILL_BASE + hh*0.5;
     fillGlowMat.uniforms.uTime.value = t;
@@ -1413,18 +1447,19 @@ function recolor(){
   paint(bokeh, 0.6, 0.25);
   for (const b of bolts){
     const cols = boltColors(b.n, b.jitter);
-    const setCol = (g, tArr)=>{
+    const glowCols = glowColors(b.n, b.jitter);
+    const setCol = (g, tArr, src)=>{
       const attr = g.attributes.aColor;
       for (let v=0; v<attr.count; v++){
         const tt = clamp(tArr ? tArr[v] : Math.floor(v/2)/(b.n-1), 0, 1);
         const x = tt*(b.n-1);
         const i0 = Math.min(b.n-1, Math.floor(x)), i1 = Math.min(b.n-1, i0+1), f = x - i0;
-        for (let c=0;c<3;c++) attr.array[v*3+c] = cols[i0*3+c]*(1-f) + cols[i1*3+c]*f;
+        for (let c=0;c<3;c++) attr.array[v*3+c] = src[i0*3+c]*(1-f) + src[i1*3+c]*f;
       }
       attr.needsUpdate = true;
     };
-    setCol(b.geo, null);
-    for (const h of b.halos) setCol(h.geo, h.tVerts);
+    setCol(b.geo, null, cols);
+    for (const h of b.halos) setCol(h.geo, h.tVerts, glowCols);
   }
   warmLight.color.setHSL(h, 0.95, 0.55);
   rimLight.color.setHSL(h, 0.9, 0.55);
@@ -1617,6 +1652,16 @@ function wireScroll(){
 }
 
 /* ---------------- пульт камеры ---------------- */
+/* Полный перезапуск: колба снова заполняется, дуги рождаются заново */
+function restartScene(){
+  t = 0; fillStartT = 0; fillP = 0; fillDone = false;
+  introStartT = Infinity; introActive = false; finalDone = false; preSparkDone = false;
+  bloomBoost = 0; lightPulse = 0;
+  rig.p = 0; rig.pT = 0; rig.yawT = 0; rig.pitchT = 0;
+  buildField(); recolor();
+  scrollTo({top:0, behavior:'auto'});
+  toast('Анимация перезапущена');
+}
 function wireCameraUI(){
   const defs = [
     ['cX','oX','x',     v=>v.toFixed(2)],
@@ -1670,6 +1715,13 @@ function wireCameraUI(){
       fill(inp);
     });
   }
+  /* цвет тела молнии и цвет её свечения */
+  for (const [id, key] of [['inBoltColor','boltColor'], ['inGlowColor','glowColor']]){
+    const inp = $('#'+id);
+    inp.value = params[key];
+    inp.addEventListener('input', ()=>{ params[key] = inp.value; recolor(); });
+  }
+  $('#camReplay').addEventListener('click', restartScene);
   $('#camReset').addEventListener('click', ()=>{
     Object.assign(camCfg, CAM_DEFAULTS);
     rig.yawT = 0; rig.pitchT = 0;

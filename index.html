@@ -668,6 +668,49 @@ function buildPath(a, b, rough, levels, rng){
     next.push(pts[pts.length-1]);
     pts = next; off *= 0.55;
   }
+  /* Скругление изломов: ломаная молнии сглаживается Catmull-Rom сплайном —
+     острые зигзаги превращаются в плавные округлые перегибы. Угол поворота
+     на вершине ограничивается сверху (MAX_KINK), а шаг выборки мал, чтобы
+     лента дуги оставалась плотной. */
+  const MAX_KINK = 26 * DEG;              // максимально допустимый излом на сегмент
+  const SMOOTH_STEP = 0.09;               // шаг пересэмплинга вдоль дуги
+  /* Перед сглаживанием уплотняем ломаную до равномерного шага: иначе
+     длинные исходные рёбра дают редкие опорные точки и сплайн не успевает
+     скруглить крупные зигзаги за несколько проходов. */
+  {
+    const cum=[0];
+    for (let i=1;i<pts.length;i++) cum.push(cum[i-1]+pts[i].distanceTo(pts[i-1]));
+    const L=cum[cum.length-1], cnt=Math.max(2,Math.ceil(L/SMOOTH_STEP));
+    const dens=[pts[0]]; let seg=1;
+    for (let k=1;k<cnt;k++){
+      const s=L*k/cnt;
+      while (seg<pts.length-1 && cum[seg]<s) seg++;
+      const A=pts[seg-1], B=pts[seg], sl=Math.max(1e-9,cum[seg]-cum[seg-1]);
+      const f=(s-cum[seg-1])/sl;
+      dens.push(new THREE.Vector3(A.x+(B.x-A.x)*f, A.y+(B.y-A.y)*f, A.z+(B.z-A.z)*f));
+    }
+    dens.push(pts[pts.length-1]); pts=dens;
+  }
+  /* Прогоняем сглаживание до упора: редкие опорные точки после равномерной
+     выборки дают сплайну свободу «съесть» зигзаг целиком, поэтому угол
+     падает быстро и критерий достигается за пару проходов. */
+  let guard = 0;
+  while (guard++ < 16){
+    let worst = 0;
+    for (let i=1; i<pts.length-1; i++){
+      const ux = pts[i].x-pts[i-1].x, uy = pts[i].y-pts[i-1].y, uz = pts[i].z-pts[i-1].z;
+      const vx = pts[i+1].x-pts[i].x, vy = pts[i+1].y-pts[i].y, vz = pts[i+1].z-pts[i].z;
+      const lu = Math.hypot(ux,uy,uz), lv = Math.hypot(vx,vy,vz);
+      if (lu < 1e-9 || lv < 1e-9) continue;
+      const c = Math.max(-1, Math.min(1, (ux*vx+uy*vy+uz*vz)/(lu*lv)));
+      worst = Math.max(worst, Math.acos(c));
+    }
+    if (worst <= MAX_KINK) break;
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.5);
+    const L = curve.getLength();
+    const n = Math.max(pts.length, Math.ceil(L / SMOOTH_STEP));
+    pts = curve.getPoints(n);
+  }
   return pts;
 }
 /* Палитра вдоль дуги: у корня — подбелённый выбранный цвет, к кончику

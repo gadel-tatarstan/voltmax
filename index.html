@@ -953,7 +953,8 @@ function buildField(){
    Корпус — стеклянная колба li-ion: плоские торцы без пипки,
    внутри светящийся элемент, который заполняет её снизу вверх. */
 const FILL_BASE = -CELL_H/2 + 0.035;              // дно колбы
-const FILL_MAX = CELL_H*0.965 - 0.075;            // высота заливки
+const FILL_MAX = CELL_H*0.52;                     // высота заливки: до половины колбы
+                                                  // остаётся видимая поверхность с мениском
 const FILL_VERT = `
   varying vec2 vUv; varying vec3 vN; varying vec3 vV;
   void main(){
@@ -963,34 +964,88 @@ const FILL_VERT = `
     vV = normalize(-mv.xyz);
     gl_Position = projectionMatrix * mv;
   }`;
+/* Жидкость: волнистая кромка у поверхности, каустики и глубина объёма. */
+const FILL_LIQ_VERT = `
+  uniform float uTime, uWave;
+  varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+  void main(){
+    vUv = uv;
+    vec3 p = position;
+    /* волны у поверхности: кромка столба колышется, а не режется ровно */
+    float ang = atan(p.z, p.x);
+    float rip = sin(p.x*5.2 + uTime*1.8)*0.55
+              + sin(p.z*6.7 - uTime*1.3)*0.30
+              + sin(ang*3.0 + uTime*0.9)*0.35;
+    p.y += rip * uWave * smoothstep(0.35, 1.0, uv.y);
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    vN = normalize(normalMatrix * normal);
+    vV = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }`;
 const FILL_FRAG = `
   uniform float uTime, uFill, uGlow; uniform vec3 uHot, uDeep;
   varying vec2 vUv; varying vec3 vN; varying vec3 vV;
   void main(){
     vec3 N = normalize(vN), V = normalize(vV);
-    float edge = pow(1.0 - abs(dot(N, V)), 1.5);
+    float edge = pow(1.0 - abs(dot(N, V)), 1.4);
     float y = clamp(vUv.y, 0.0, 1.0);
-    /* медленные струи внутри объёма */
-    float s1 = sin(vUv.x*47.0 + uTime*1.7 + sin(vUv.x*11.0 - uTime*0.7)*2.2);
-    float s2 = sin(vUv.x*13.0 - uTime*1.1 + y*6.0);
-    float streak = 0.84 + 0.11*s1 + 0.05*s2;
-    vec3 col = mix(uDeep, uHot, pow(y, 2.2)) * streak;
-    col += uHot * edge * 0.45;
-    /* ядро светится выше 1.0 — его подхватывает bloom */
-    col *= uGlow * (1.0 + 0.5*edge);
-    float a = clamp(0.86 + 0.14*y + 0.06*edge, 0.0, 1.0);
+    float ang = vUv.x * 6.2831853;
+    float t = uTime;
+    /* объём: сразу под мениском тень, ко дну жидкость разгорается */
+    float grad = mix(0.42, 1.0, pow(1.0 - y, 1.6));
+    /* боковая светотень: свет слева, тень справа */
+    float side = clamp(0.66 - 0.36*N.x, 0.24, 1.06);
+    /* медленные струи в толще */
+    float s = sin(ang*9.0 + sin(y*6.0 - t*0.8)*2.0 + t*0.6);
+    float streak = 0.94 + 0.06*s;
+    vec3 col = mix(uDeep, uHot, grad) * side * streak;
+    /* кромки: стекло собирает свет */
+    col += uHot * edge * (0.55 + 0.20*(1.0 - y));
+    /* яркая полоса у самой поверхности (мениск) */
+    col += uHot * pow(y, 14.0) * 0.55;
+    /* подсветка дна у торца */
+    col += uHot * smoothstep(0.14, 0.0, y) * 0.45;
+    /* ACES поднимает синий канал: держим толщу в насыщенной зоне */
+    col *= 0.52 * uGlow * (1.0 + 0.20*edge);
+    /* полупрозрачность: сквозь толщу видно тёмный фон — появляется объём */
+    float a = clamp(0.82 + 0.08*edge, 0.0, 1.0);
     gl_FragColor = vec4(col, a * smoothstep(0.0, 0.05, uFill));
   }`;
-const SURF_FRAG = `
-  uniform float uTime, uFill; uniform vec3 uHot;
-  varying vec2 vUv;
+const SURF_VERT = `
+  uniform float uTime, uWave;
+  varying vec2 vUv; varying float vRad;
   void main(){
-    float d = clamp(length(vUv - 0.5)*2.0, 0.0, 1.0);
-    float rim = smoothstep(1.0, 0.45, d);
-    float ring = smoothstep(0.55, 1.0, d);          /* яркая кромка мениска */
-    float wob = 0.86 + 0.14*sin(atan(vUv.y-0.5, vUv.x-0.5)*5.0 + uTime*1.8);
-    vec3 col = uHot * (0.85 + 1.3*(1.0 - d) + 1.1*ring) * wob;
-    gl_FragColor = vec4(col, 0.62*rim*wob*smoothstep(0.0, 0.12, uFill));
+    vUv = uv;
+    vec3 p = position;
+    float ang = atan(p.z, p.x);
+    float rip = sin(p.x*5.2 + uTime*1.8)*0.55
+              + sin(p.z*6.7 - uTime*1.3)*0.30
+              + sin(ang*3.0 + uTime*0.9)*0.35;
+    p.y += rip * uWave;
+    vRad = length(p.xz);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  }`;
+const SURF_FRAG = `
+  uniform float uTime, uFill, uRadius; uniform vec3 uHot, uDeep;
+  varying vec2 vUv; varying float vRad;
+  void main(){
+    float d = clamp(vRad / uRadius, 0.0, 1.0);
+    float ang = vUv.x * 6.2831853;
+    float t = uTime;
+    /* мениск: тонкая яркая кромка, где жидкость липнет к стеклу */
+    float rim = smoothstep(0.93, 1.0, d);
+    float rimHot = pow(d, 22.0);
+    /* волна-блик, медленно перекатывающаяся по поверхности */
+    float waveLine = 0.56 + 0.30*sin(ang*2.0 + t*0.85 + sin(ang*3.0)*0.7);
+    float band = smoothstep(0.09, 0.0, abs(d - waveLine));
+    /* лёгкая рябь от колыхания объёма */
+    float rings = 0.5 + 0.5*sin(d*26.0 - t*2.2 + sin(ang*4.0)*1.6);
+    rings = pow(rings, 3.0) * smoothstep(0.3, 0.95, d) * 0.22;
+    vec3 col = mix(uDeep, uHot, 0.45 + 0.55*band) * (0.52 + 0.5*band + 0.7*rimHot + rings);
+    col += uHot * rim * 0.9;
+    /* поверхность закрывает горловину: сквозь неё не видно пустой колбы */
+    float a = clamp(0.86 + 0.14*band + 0.12*rim, 0.0, 1.0) * smoothstep(0.0, 0.12, uFill);
+    gl_FragColor = vec4(col, a);
   }`;
 /* Свечение вокруг заливки: мягкая аддитивная оболочка внутри стекла. */
 const GLOW_FRAG = `
@@ -1001,7 +1056,7 @@ const GLOW_FRAG = `
     float y = clamp(vUv.y, 0.0, 1.0);
     float e = pow(1.0 - abs(dot(N, V)), 2.0);
     float fl = 0.85 + 0.15*sin(uTime*2.2 + y*7.0) + 0.06*sin(uTime*5.3 - y*11.0);
-    float a = (0.06 + 0.26*e) * smoothstep(0.0, 0.14, uFill) * (0.5 + 0.5*y) * fl * uGlow;
+    float a = (0.04 + 0.18*e) * smoothstep(0.0, 0.14, uFill) * (0.5 + 0.5*y) * fl * uGlow;
     gl_FragColor = vec4(uHot * a * 1.2, a * 0.45);
   }`;
 /* Стекло: хроматическое преломление сцены.
@@ -1090,23 +1145,28 @@ function buildCell(){
   glassFx.renderOrder = 8; glassGroup.add(glassFx);
   /* --- светящийся элемент внутри --- */
   fillMeshMat = new THREE.ShaderMaterial({
-    vertexShader:FILL_VERT, fragmentShader:FILL_FRAG,
-    uniforms:{ uTime:{value:0}, uFill:{value:0},
-      uHot:{value:new THREE.Color(0xffc21a)}, uDeep:{value:new THREE.Color(0xff8a10)},
+    vertexShader:FILL_LIQ_VERT, fragmentShader:FILL_FRAG,
+    uniforms:{ uTime:{value:0}, uFill:{value:0}, uWave:{value:0.045},
+      uHot:{value:new THREE.Color(0xff8200)}, uDeep:{value:new THREE.Color(0x9e4500)},
       uGlow:{value:1.22} },
-    transparent:true, depthWrite:true, side:THREE.DoubleSide
+    /* только передняя стенка: иначе задняя смешивается с передней
+       и светотень/прозрачность объёма усредняются в плоский цвет */
+    transparent:true, depthWrite:true, side:THREE.FrontSide
   });
-  fillMesh = new THREE.Mesh(new THREE.CylinderGeometry(r*0.90, r*0.90, FILL_MAX, 64, 1, true), fillMeshMat);
+  fillMesh = new THREE.Mesh(new THREE.CylinderGeometry(r*0.96, r*0.96, FILL_MAX, 64, 1, true), fillMeshMat);
   fillMesh.position.y = FILL_BASE; fillMesh.scale.y = 0.0001; fillMesh.renderOrder = 4;
   cell.add(fillMesh);
   fillSurfMat = new THREE.ShaderMaterial({
-    vertexShader:`varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-    fragmentShader:SURF_FRAG,
-    uniforms:{ uTime:{value:0}, uFill:{value:0}, uHot:{value:new THREE.Color(0xffd24a)} },
-    transparent:true, depthWrite:true, blending:THREE.AdditiveBlending, side:THREE.DoubleSide
+    vertexShader:SURF_VERT, fragmentShader:SURF_FRAG,
+    uniforms:{ uTime:{value:0}, uFill:{value:0}, uWave:{value:0.045}, uRadius:{value:r*0.96},
+      uHot:{value:new THREE.Color(0xfff0a0)}, uDeep:{value:new THREE.Color(0xffcc12)} },
+    transparent:true, depthWrite:true, side:THREE.DoubleSide
   });
-  fillSurf = new THREE.Mesh(new THREE.CircleGeometry(r*0.90, 64), fillSurfMat);
-  fillSurf.rotation.x = -Math.PI/2; fillSurf.position.y = FILL_BASE; fillSurf.renderOrder = 5;
+  /* диск с радиальной сеткой — чтобы поверхность могла колыхаться */
+  const surfProfile = [];
+  for (let i = 0; i <= 20; i++) surfProfile.push(new THREE.Vector2(r*0.96*i/20, 0));
+  fillSurf = new THREE.Mesh(new THREE.LatheGeometry(surfProfile, 96), fillSurfMat);
+  fillSurf.position.y = FILL_BASE; fillSurf.renderOrder = 5;
   cell.add(fillSurf);
   fillGlowMat = new THREE.ShaderMaterial({
     vertexShader:FILL_VERT, fragmentShader:GLOW_FRAG,
@@ -1165,9 +1225,11 @@ function updateFill(dt){
     fillMeshMat.uniforms.uTime.value = t;
     fillMeshMat.uniforms.uFill.value = fillP;
     fillSurf.position.y = FILL_BASE + hh;
-    fillSurf.scale.setScalar(0.35 + 0.65*smooth01(fillP*1.4));
+    const ss = 0.35 + 0.65*smooth01(fillP*1.4);
+    fillSurf.scale.set(ss, 1, ss);
     fillSurfMat.uniforms.uTime.value = t;
     fillSurfMat.uniforms.uFill.value = fillP;
+    fillSurfMat.uniforms.uWave.value = 0.045*fillP;
     fillGlow.scale.y = Math.max(0.0001, fillP);
     fillGlow.position.y = FILL_BASE + hh*0.5;
     fillGlowMat.uniforms.uTime.value = t;
@@ -1184,9 +1246,9 @@ function updateFill(dt){
     fillHalo.position.set(0, FILL_BASE + hh*0.5, 0);
     fillHalo.quaternion.copy(camera.quaternion);
     fillHaloMat.uniforms.uTime.value = t;
-    fillHaloMat.uniforms.uOpacity.value = 0.22*fillP;
+    fillHaloMat.uniforms.uOpacity.value = 0.14*fillP;
     fillLight.position.y = FILL_BASE + hh;
-    fillLight.intensity = (26*fillP + 5*Math.sin(t*3.1)*fillP) * gk;
+    fillLight.intensity = (17*fillP + 4*Math.sin(t*3.1)*fillP) * gk;
   }
   if (!fillDone && t - fillStartT >= FILL_DUR + FILL_HOLD){
     fillDone = true;
@@ -1374,15 +1436,20 @@ function recolor(){
   }
   warmLight.color.setHSL(h, 0.95, 0.55);
   rimLight.color.setHSL(h, 0.9, 0.55);
-  /* светящаяся заливка и кромка стекла — в цвет сцены */
+  /* светящаяся заливка и кромка стекла — в цвет сцены.
+     Зелёный канал держим ниже красного: тонмаппинг ACES выбеливает
+     яркий жёлтый, и жидкость выглядит кремовой вместо янтарной. */
   if (fillMeshMat){
-    const c2 = new THREE.Color().setHSL(h + 0.035, 1.0, 0.52);
-    fillMeshMat.uniforms.uHot.value.copy(c2).multiplyScalar(1.15);
-    fillMeshMat.uniforms.uDeep.value.copy(c2).multiplyScalar(0.34);
-    fillSurfMat.uniforms.uHot.value.copy(c2).multiplyScalar(1.5);
+    const c2 = new THREE.Color().setHSL(h + 0.02, 1.0, 0.5);
+    const hot = new THREE.Color().setRGB(c2.r, c2.g*0.88, 0.0);
+    const deep = new THREE.Color().setRGB(c2.r*0.34, c2.g*0.30, 0.0);
+    fillMeshMat.uniforms.uHot.value.copy(hot);
+    fillMeshMat.uniforms.uDeep.value.copy(deep);
+    fillSurfMat.uniforms.uHot.value.setRGB(c2.r*1.25, c2.g*1.05, 0.22);
+    fillSurfMat.uniforms.uDeep.value.setRGB(c2.r*0.9, c2.g*0.6, 0.05);
     glassFresnelMat.uniforms.uColor.value.copy(c2).multiplyScalar(0.9);
-    fillGlowMat.uniforms.uHot.value.copy(c2).multiplyScalar(1.2);
-    fillLight.color.copy(c2);
+    fillGlowMat.uniforms.uHot.value.setRGB(c2.r*0.9, c2.g*0.42, 0.0);
+    fillLight.color.setRGB(c2.r, c2.g*0.55, 0.02);
   }
 }
 function applyWidth(){

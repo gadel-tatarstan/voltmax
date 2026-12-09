@@ -298,12 +298,14 @@ input[type=range]:focus-visible{outline:2px solid var(--accent); outline-offset:
       </div>
       <div class="cp-row"><div class="cp-top"><label for="inBoltGlow">Свечение молний</label><output id="oBoltGlow">1.00×</output></div>
         <input type="range" id="inBoltGlow" min="0" max="2.5" step="0.05" value="1"></div>
-      <div class="cp-row"><div class="cp-top"><label for="inFillGlow">Свечение заливки</label><output id="oFillGlow">1.22×</output></div>
-        <input type="range" id="inFillGlow" min="0" max="3" step="0.02" value="1.22"></div>
-      <div class="cp-row"><div class="cp-top"><label for="inFillSpread">Заливка · плотность свечения</label><output id="oFillSpread">1.00×</output></div>
-        <input type="range" id="inFillSpread" min="0.4" max="2.2" step="0.02" value="1"></div>
-      <div class="cp-row"><div class="cp-top"><label for="inFillBlur">Размытие свечения</label><output id="oFillBlur">1.00×</output></div>
-        <input type="range" id="inFillBlur" min="0.4" max="2.2" step="0.02" value="1"></div>
+      <div class="cp-row"><div class="cp-top"><label for="inEmblemGlow">Свечение значка</label><output id="oEmblemGlow">3.00×</output></div>
+        <input type="range" id="inEmblemGlow" min="0" max="6" step="0.05" value="3"></div>
+      <div class="cp-row"><div class="cp-top"><label for="inFillGlow">Свечение заливки</label><output id="oFillGlow">3.00×</output></div>
+        <input type="range" id="inFillGlow" min="0" max="6" step="0.05" value="3"></div>
+      <div class="cp-row"><div class="cp-top"><label for="inFillSpread">Заливка · плотность свечения</label><output id="oFillSpread">2.20×</output></div>
+        <input type="range" id="inFillSpread" min="0.4" max="2.2" step="0.02" value="2.2"></div>
+      <div class="cp-row"><div class="cp-top"><label for="inFillBlur">Размытие свечения</label><output id="oFillBlur">2.20×</output></div>
+        <input type="range" id="inFillBlur" min="0.4" max="2.2" step="0.02" value="2.2"></div>
     </div>
     <code id="camReadout"></code>
     <div class="cp-actions">
@@ -467,9 +469,10 @@ const params = {
   parallax: 1.0,
   drift: true,
   boltGlow: 1.0,    // сила свечения молний
-  fillGlow: 1.22,   // сила свечения заливки (uGlow)
-  fillSpread: 1.0,  // густота свечения заливки: плотность оболочки
-  fillBlur: 1.0     // размытие свечения заливки: ширина ореола вокруг столба
+  emblemGlow: 3.0,  // сила свечения значка (uGlow)
+  fillGlow: 3.0,    // сила свечения заливки (uGlow)
+  fillSpread: 2.2,  // густота свечения заливки: плотность оболочки
+  fillBlur: 2.2     // размытие свечения заливки: ширина ореола вокруг столба
 };
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 if (reducedMotion) params.drift = false;
@@ -479,7 +482,8 @@ let renderer, scene, camera, composer, bloomPass, clock;
 let cell, warmLight, rimLight, bgMat;
 let glassFresnelMat, fillMesh, fillMeshMat, fillSurf, fillSurfMat;
 let fillGlowMat, glassFxMat, glassGroup, refractRT;
-let fillGlow, fillHalo, fillHaloMat;
+let fillGlow;
+let emblemMat;
 let fillStartT = 0, fillP = 0, fillDone = false;
 const FILL_DUR = 2.6;      // заполнение колбы (+30% к прежнему темпу)
 const WAVE_AMP = 0.0585;   // амплитуда волны поверхности (+30%)
@@ -1046,12 +1050,12 @@ function buildField(){
 const FILL_BASE = -CELL_H/2 + 0.07;               // дно колбы: зазор до стекла вдвое толще
 const FILL_MAX = CELL_H*0.94 - 0.001;             // высота заливки: не доходит до торца
 const FILL_R = CELL_R*0.92;                       // радиус столба: стенка стекла кажется вдвое толще
-/* Свечение заливки — цепочка мягких спрайтов вдоль столба (как ореол молний).
-   Цилиндрическая оболочка давала жёсткий силуэт «второго цилиндра»;
-   сумма спрайтов — это свёртка столба с ядром, поэтому край растворяется. */
-const FILLGLOW_STEPS = 13;                        // спрайтов по высоте столба
-const FILLGLOW_DIAM = CELL_R*2.35;                // диаметр ореола: плотно облегает стекло, без «пятна»
-const FILLGLOW_ALPHA = 0.078;                     // вклад одного спрайта (плотный, но мягкий свет)
+/* Свечение заливки — эмиссивная оболочка ровно по геометрии столба.
+   Спрайты-билборды на оси кадра зависели от FOV: при широком угле их
+   перекрывала передняя стенка колбы, при узком — они вылезали за стекло.
+   Оболочка масштабируется вместе с жидкостью, поэтому её силуэт всегда
+   совпадает со столбом и не зависит от приближения камеры. */
+const FILLGLOW_BASE_R = FILL_R + 0.008;           // оболочка чуть шире столба, но внутри стекла
 const FILL_VERT = `
   varying vec2 vUv; varying vec3 vN; varying vec3 vV;
   void main(){
@@ -1133,39 +1137,32 @@ const SURF_FRAG = `
     float a = (0.96 + 0.04*rim) * uOpacity * smoothstep(0.0, 0.12, uFill);
     gl_FragColor = vec4(col, a);
   }`;
-/* Свечение вокруг заливки: цепочка мягких билборд-спрайтов вдоль оси столба.
-   Жёсткой границы нет: яркость плавно гаснет к краю спрайта, а перекрытие
-   соседних спрайтов делает ровный столб света без «ступенек». */
+/* Свечение заливки: оболочка по поверхности столба, ярче к силуэту. */
 const FILLGLOW_VERT = `
-  uniform float uTime, uFillH, uGlow, uDensity, uBlur, uScale, uMaxPx;
-  attribute float aSize, aAlpha;
-  varying float vA;
+  varying vec3 vN; varying vec3 vV; varying float vY;
   void main(){
-    vec3 p = position;
-    vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    /* свет идёт от дна и гаснет, не доходя ни до поверхности, ни до дна:
-       ореол не выползает из-под стеклянных торцов */
-    float above = 1.0 - smoothstep(uFillH - 1.10, uFillH - 0.12, p.y);
-    float below = smoothstep(0.05, 0.85, p.y);
-    float ends = min(above, below);
-    float fl = 0.93 + 0.07*sin(uTime*2.2 + p.y*4.0);
-    vA = aAlpha * uGlow * uDensity * above * below * fl;
-    /* у торцов спрайты мельчают — ореол стягивается к столбу жидкости */
-    float sz = aSize * mix(0.6, 1.0, ends) * uBlur;
-    gl_PointSize = vA > 0.0 ? min(sz * uScale / max(0.1, -mv.z), uMaxPx) : 0.0;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vN = normalize(normalMatrix * normal);
+    vV = normalize(-mv.xyz);
+    vY = position.y + 0.5;          // 0 — дно, 1 — мениск
     gl_Position = projectionMatrix * mv;
   }`;
 const FILLGLOW_FRAG = `
   uniform vec3 uHot;
-  varying float vA;
+  uniform float uTime, uGlow, uDensity, uBlur;
+  varying vec3 vN; varying vec3 vV; varying float vY;
   void main(){
-    vec2 q = gl_PointCoord - 0.5;
-    float d = clamp(length(q) * 2.0, 0.0, 1.0);
-    /* плотное ядро у жидкости + короткий мягкий шлейф до кромки стекла;
-       край спрайта гаснет в ноль, поэтому нет размытого «пятна» вокруг */
-    float core = pow(max(0.0, 1.0 - d*d), 2.6);
-    float tail = pow(max(0.0, 1.0 - d), 3.0);
-    float a = (core*1.9 + tail*0.9) * vA;
+    vec3 N = normalize(vN), V = normalize(vV);
+    if (!gl_FrontFacing) N = -N;
+    /* свечение живёт на самой поверхности столба: ярче к силуэту,
+       внутрь уходит коротким спадом — нет мягкого «облака» вокруг */
+    float rim = 1.0 - abs(dot(N, V));
+    float sharp = mix(5.0, 1.8, clamp((uBlur - 0.4)/1.8, 0.0, 1.0));
+    float a = pow(rim, sharp);
+    /* у торцов оболочка гаснет: не подсвечивает стекло снизу и сверху */
+    a *= smoothstep(0.0, 0.07, vY) * smoothstep(1.0, 0.90, vY);
+    a *= 0.92 + 0.08*sin(uTime*2.2 + vY*4.0);
+    a *= uGlow * uDensity * 0.16;
     gl_FragColor = vec4(uHot * a, a);
   }`;
 /* Стекло: хроматическое преломление сцены.
@@ -1203,18 +1200,6 @@ const GLASSFX_FRAG = `
     vec3 col = refr*(0.42 + 0.78*f);
     float a = clamp(0.07 + 0.55*f, 0.0, 1.0);
     gl_FragColor = vec4(col, a*0.8);
-  }`;
-/* Мягкий ореол заливки: радиальный билборд, видимый вокруг столба
-   (центр скрыт его глубиной). Размер ореола — это и есть размытие. */
-const FILLHALO_FRAG = `
-  uniform float uTime, uOpacity; uniform vec3 uHot;
-  varying vec2 vUv;
-  void main(){
-    vec2 q = (vUv - 0.5) * 2.0;
-    float d = clamp(length(q), 0.0, 1.0);
-    float a = pow(1.0 - d, 3.0) * uOpacity;
-    a *= 0.92 + 0.08*sin(uTime*1.7 + d*6.0);
-    gl_FragColor = vec4(uHot * a, a);
   }`;
 const GLASS_FRAG = `
   uniform vec3 uColor; uniform float uIntensity;
@@ -1297,45 +1282,167 @@ function buildCell(){
   cell.add(fillSurf);
   fillGlowMat = new THREE.ShaderMaterial({
     vertexShader:FILLGLOW_VERT, fragmentShader:FILLGLOW_FRAG,
-    uniforms:{ uTime:{value:0}, uFillH:{value:0},
-      uHot:{value:new THREE.Color(0xffc21a)}, uGlow:{value:1}, uDensity:{value:1}, uBlur:{value:1},
-      uScale:{value:600}, uMaxPx:{value:maxPointPx} },
-    /* premultiplied-аддитив (One/One): яркость спрайта не уходит в квадрат альфы,
-       поэтому мягкий шлейф действительно светит за стеклом */
+    uniforms:{ uTime:{value:0},
+      uHot:{value:new THREE.Color(0xffc21a)}, uGlow:{value:1}, uDensity:{value:1}, uBlur:{value:1} },
+    /* premultiplied-аддитив (One/One): яркость не уходит в квадрат альфы */
     transparent:true, depthWrite:false,
     blending:THREE.CustomBlending, blendEquation:THREE.AddEquation,
     blendSrc:THREE.OneFactor, blendDst:THREE.OneFactor
   });
-  const fgN = FILLGLOW_STEPS;
-  const fgPos = new Float32Array(fgN*3), fgSize = new Float32Array(fgN), fgAlp = new Float32Array(fgN);
-  for (let i=0;i<fgN;i++){
-    const f = i/(fgN-1);
-    fgPos[i*3] = 0; fgPos[i*3+1] = FILL_MAX*(0.03 + 0.94*f); fgPos[i*3+2] = 0;
-    fgSize[i] = FILLGLOW_DIAM;
-    fgAlp[i] = FILLGLOW_ALPHA;
-  }
-  const fgGeo = new THREE.BufferGeometry();
-  fgGeo.setAttribute('position', new THREE.BufferAttribute(fgPos,3));
-  fgGeo.setAttribute('aSize', new THREE.BufferAttribute(fgSize,1));
-  fgGeo.setAttribute('aAlpha', new THREE.BufferAttribute(fgAlp,1));
-  fillGlow = new THREE.Points(fgGeo, fillGlowMat);
-  /* ореол рисуется поверх жидкости (после неё), но под стеклом:
-     свет виден и сквозь толщу, и за стенками колбы */
-  fillGlow.position.y = FILL_BASE; fillGlow.frustumCulled = false; fillGlow.renderOrder = 5;
+  /* оболочка — единичный цилиндр, масштабируется ровно по столбу жидкости */
+  fillGlow = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 64, 1, true), fillGlowMat);
+  fillGlow.position.y = FILL_BASE; fillGlow.scale.set(FILLGLOW_BASE_R, 0.0001, FILLGLOW_BASE_R);
+  fillGlow.frustumCulled = false; fillGlow.renderOrder = 5;
   cell.add(fillGlow);
-  glowMats.push(fillGlowMat);   // uScale обновляется вместе с ореолами молний
-  fillHaloMat = new THREE.ShaderMaterial({
-    vertexShader:`varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-    fragmentShader:FILLHALO_FRAG,
-    uniforms:{ uTime:{value:0}, uOpacity:{value:0.22}, uHot:{value:new THREE.Color(0xffc21a)} },
-    transparent:true, depthWrite:false, blending:THREE.AdditiveBlending
-  });
-  fillHalo = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), fillHaloMat);
-  fillHalo.renderOrder = 10; fillHalo.visible = false;
-  scene.add(fillHalo);
+  buildEmblem();
   cell.rotation.set(0.22, -0.25, 0.24);
   scene.add(cell);
 }
+
+/* ---------------- эмблема: светящаяся молния на стекле ----------------
+   Знак рисуется шейдером прямо на изогнутой по стеклу подложке: у
+   поверхности нет треугольных граней, поэтому свет ложится ровно, без
+   фасеток и провалов по полигонам. Знак — часть колбы с самого начала:
+   он не проявляется из прозрачности, только мягко пульсирует вместе
+   с разрядами. */
+const EMBLEM_H = 0.776;              // высота знака (−25%)
+const EMBLEM_SCALE = EMBLEM_H / 26;  // SVG-молния: 26 единиц по высоте
+const EMBLEM_R = CELL_R + 0.006;     // посадка на стекло
+const EMBLEM_Y = 0.02;
+const EMBLEM_PTS = [
+  [17,2],[7,17],[13,17],[11,28],[23,12],[16,12]
+].map(([x,y]) => [(x-15)*EMBLEM_SCALE, (15-y)*EMBLEM_SCALE + EMBLEM_Y]);
+const EMBLEM_VERT = `
+  varying vec2 vUv;
+  void main(){
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
+const EMBLEM_FRAG = `
+  uniform float uTime, uPulse, uW, uH, uCy, uGlow;
+  uniform vec3 uHot, uDeep;
+  varying vec2 vUv;
+  float sdSeg(vec2 p, vec2 a, vec2 b){
+    vec2 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba)/max(1e-6, dot(ba, ba)), 0.0, 1.0);
+    return length(pa - ba*h);
+  }
+  float sdPoly(vec2 p){
+    vec2 p0 = vec2(${EMBLEM_PTS[0][0].toFixed(4)}, ${EMBLEM_PTS[0][1].toFixed(4)});
+    vec2 p1 = vec2(${EMBLEM_PTS[1][0].toFixed(4)}, ${EMBLEM_PTS[1][1].toFixed(4)});
+    vec2 p2 = vec2(${EMBLEM_PTS[2][0].toFixed(4)}, ${EMBLEM_PTS[2][1].toFixed(4)});
+    vec2 p3 = vec2(${EMBLEM_PTS[3][0].toFixed(4)}, ${EMBLEM_PTS[3][1].toFixed(4)});
+    vec2 p4 = vec2(${EMBLEM_PTS[4][0].toFixed(4)}, ${EMBLEM_PTS[4][1].toFixed(4)});
+    vec2 p5 = vec2(${EMBLEM_PTS[5][0].toFixed(4)}, ${EMBLEM_PTS[5][1].toFixed(4)});
+    float d = sdSeg(p, p0, p1);
+    d = min(d, sdSeg(p, p1, p2));
+    d = min(d, sdSeg(p, p2, p3));
+    d = min(d, sdSeg(p, p3, p4));
+    d = min(d, sdSeg(p, p4, p5));
+    d = min(d, sdSeg(p, p5, p0));
+    /* чётность пересечений: внутри силуэта расстояние отрицательное */
+    float c0 = ((p0.y > p.y) != (p1.y > p.y)) && (p.x < (p1.x-p0.x)*(p.y-p0.y)/(p1.y-p0.y)+p0.x) ? 1.0 : 0.0;
+    float c1 = ((p1.y > p.y) != (p2.y > p.y)) && (p.x < (p2.x-p1.x)*(p.y-p1.y)/(p2.y-p1.y)+p1.x) ? 1.0 : 0.0;
+    float c2 = ((p2.y > p.y) != (p3.y > p.y)) && (p.x < (p3.x-p2.x)*(p.y-p2.y)/(p3.y-p2.y)+p2.x) ? 1.0 : 0.0;
+    float c3 = ((p3.y > p.y) != (p4.y > p.y)) && (p.x < (p4.x-p3.x)*(p.y-p3.y)/(p4.y-p3.y)+p3.x) ? 1.0 : 0.0;
+    float c4 = ((p4.y > p.y) != (p5.y > p.y)) && (p.x < (p5.x-p4.x)*(p.y-p4.y)/(p5.y-p4.y)+p4.x) ? 1.0 : 0.0;
+    float c5 = ((p5.y > p.y) != (p0.y > p.y)) && (p.x < (p0.x-p5.x)*(p.y-p5.y)/(p0.y-p5.y)+p5.x) ? 1.0 : 0.0;
+    float ins = mod(c0+c1+c2+c3+c4+c5, 2.0);
+    return mix(d, -d, ins);
+  }
+  void main(){
+    vec2 p = vec2((vUv.x - 0.5)*uW, (vUv.y - 0.5)*uH + uCy);
+    float d = sdPoly(p);
+    float aa = 0.0035;
+    float inside = 1.0 - smoothstep(-aa, aa, d);
+    if (inside <= 0.002) discard;
+    float b = max(0.0, -d);              // глубина от кромки внутрь
+    /* псевдонормаль по градиенту расстояния: у кромки поверхность скруглена */
+    vec2 g = vec2(
+      sdPoly(p + vec2(0.004, 0.0)) - sdPoly(p - vec2(0.004, 0.0)),
+      sdPoly(p + vec2(0.0, 0.004)) - sdPoly(p - vec2(0.0, 0.004))
+    );
+    g = normalize(g + vec2(1e-6));
+    float front = smoothstep(0.0, 0.075, b);
+    float slope = (1.0 - front)*1.15 + 0.10;
+    vec3 N = normalize(vec3(-g.x*slope, -g.y*slope, 1.0));
+    vec3 L = normalize(vec3(-0.45, 0.55, 0.95));
+    float lam = max(dot(N, L), 0.0);
+    vec3 col = mix(uDeep*0.55, uHot, 0.25 + 0.75*front);
+    col *= 0.72 + 0.38*lam;
+    col += uHot * pow(1.0 - front, 2.0) * 0.35;
+    col += uHot * smoothstep(0.012, 0.0, b) * clamp(-g.y, 0.0, 1.0) * 0.30;
+    /* тёмная кромка-инкрустация: знак читается на яркой заливке */
+    col *= mix(0.45, 1.0, smoothstep(0.0, 0.012, b));
+    col += uHot * front * 0.18;
+    col *= 1.06 + 0.14*uPulse;
+    /* едва заметный ток внутри знака */
+    float flow = pow(0.5 + 0.5*sin((p.y - uCy)*11.0 - uTime*3.2), 10.0);
+    col += uHot * flow * 0.10 * front;
+    /* усиление свечения: красный растёт быстрее зелёного и синего,
+       иначе тонмаппинг выбеливает янтарь в белый */
+    col *= vec3(uGlow, mix(1.0, uGlow, 0.45), mix(1.0, uGlow, 0.20));
+    gl_FragColor = vec4(col, inside);
+  }`;
+function buildEmblem(){
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [x, y] of EMBLEM_PTS){
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+  }
+  const pad = 0.035;
+  const span = (maxX - minX) + pad*2;
+  const hgt = (maxY - minY) + pad*2;
+  const cy = (minY + maxY)*0.5;
+  /* изогнутая по стеклу подложка: та же дуга, что у колбы */
+  const segX = 40, segY = 52;
+  const angSpan = span / EMBLEM_R;
+  const rad = EMBLEM_R + 0.002;
+  const pos = new Float32Array((segX+1)*(segY+1)*3);
+  const uv = new Float32Array((segX+1)*(segY+1)*2);
+  const idx = [];
+  for (let iy=0;iy<=segY;iy++){
+    for (let ix=0;ix<=segX;ix++){
+      const k = iy*(segX+1)+ix;
+      const a = (ix/segX - 0.5)*angSpan;
+      pos[k*3] = Math.sin(a)*rad;
+      pos[k*3+1] = cy + (iy/segY - 0.5)*hgt;
+      pos[k*3+2] = Math.cos(a)*rad;
+      uv[k*2] = ix/segX; uv[k*2+1] = iy/segY;
+    }
+  }
+  for (let iy=0;iy<segY;iy++){
+    for (let ix=0;ix<segX;ix++){
+      const a = iy*(segX+1)+ix, b = a+1, c = a+segX+1, d = c+1;
+      idx.push(a,b,c, b,d,c);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos,3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv,2));
+  geo.setIndex(idx);
+  emblemMat = new THREE.ShaderMaterial({
+    vertexShader:EMBLEM_VERT, fragmentShader:EMBLEM_FRAG,
+    uniforms:{
+      uTime:{value:0}, uPulse:{value:1},
+      uW:{value:angSpan*rad}, uH:{value:hgt}, uCy:{value:cy},
+      uGlow:{value:3.0},
+      uHot:{value:new THREE.Color(0xffc050)}, uDeep:{value:new THREE.Color(0x8a3c00)}
+    },
+    transparent:true, depthWrite:false
+  });
+  const mesh = new THREE.Mesh(geo, emblemMat);
+  mesh.renderOrder = 11; mesh.frustumCulled = false;
+  glassGroup.add(mesh);
+}
+function updateEmblem(){
+  if (!emblemMat) return;
+  emblemMat.uniforms.uTime.value = t;
+  emblemMat.uniforms.uPulse.value =
+    0.86 + 0.10*Math.sin(t*2.1) + 0.04*Math.sin(t*5.7 + 1.3);
+  emblemMat.uniforms.uGlow.value = params.emblemGlow;
+}
+
 /* Заполнение колбы: светящийся объём растёт от дна до горловины. */
 function updateFill(dt){
   fillP = easeInOutSoft((t - fillStartT)/FILL_DUR);
@@ -1355,25 +1462,18 @@ function updateFill(dt){
     fillSurfMat.uniforms.uWave.value = WAVE_AMP*fillP*calm;
     /* у столба волна в локальных координатах: scale.y = fillP */
     fillMeshMat.uniforms.uWave.value = WAVE_AMP*calm;
-    fillGlowMat.uniforms.uTime.value = t;
-    fillGlowMat.uniforms.uFillH.value = hh;
-    /* сила и плотность свечения заливки: яркость — uGlow и оболочка,
-       размытие — размер мягкого ореола вокруг столба субстанции */
-    const gk = params.fillGlow / 1.22;
+    /* сила и плотность свечения заливки: яркость — uGlow и плотность,
+       размытие — мягкость спада от силуэта столба внутрь */
     fillMeshMat.uniforms.uGlow.value = params.fillGlow;
-    fillGlowMat.uniforms.uGlow.value = gk;
-    /* плотность = размер размытия: мягкий ореол вокруг столба */
-    const sp = params.fillSpread;
-    const blur = params.fillBlur;
-    fillGlowMat.uniforms.uDensity.value = sp;
-    fillGlowMat.uniforms.uBlur.value = blur;
-    fillHalo.visible = fillP > 0.001;
-    /* дымка держится в пределах стекла: по высоте не выше торца */
-    fillHalo.scale.set(2.1*blur, Math.max(0.6, hh + 0.35*blur), 1);
-    fillHalo.position.set(0, FILL_BASE + hh*0.5, 0);
-    fillHalo.quaternion.copy(camera.quaternion);
-    fillHaloMat.uniforms.uTime.value = t;
-    fillHaloMat.uniforms.uOpacity.value = 0.18*fillP*sp;
+    fillGlowMat.uniforms.uTime.value = t;
+    fillGlowMat.uniforms.uGlow.value = params.fillGlow / 1.22;
+    fillGlowMat.uniforms.uDensity.value = params.fillSpread;
+    fillGlowMat.uniforms.uBlur.value = params.fillBlur;
+    /* оболочка повторяет столб: тот же радиус и та же высота заливки */
+    fillGlow.visible = fillP > 0.001;
+    const gr = FILLGLOW_BASE_R + 0.012*params.fillBlur;
+    fillGlow.scale.set(gr, Math.max(0.0001, hh), gr);
+    fillGlow.position.y = FILL_BASE + hh*0.5;
   }
   if (!fillDone && t - fillStartT >= FILL_DUR + FILL_HOLD){
     fillDone = true;
@@ -1574,6 +1674,15 @@ function recolor(){
     fillSurfMat.uniforms.uHot.value.setRGB(c2.r*0.90, c2.g*0.72, 0.02);
     glassFresnelMat.uniforms.uColor.value.copy(c2).multiplyScalar(0.9);
     fillGlowMat.uniforms.uHot.value.setRGB(c2.r*0.9, c2.g*0.42, 0.0);
+  }
+  /* эмблема держит ту же палитру, что и разряды */
+  if (emblemMat){
+    const glow = new THREE.Color(params.glowColor);
+    const bolt = new THREE.Color(params.boltColor);
+    const hot = glow.clone().lerp(new THREE.Color(1,1,1), 0.12).multiplyScalar(1.15);
+    const deep = bolt.clone().multiplyScalar(0.30);
+    emblemMat.uniforms.uHot.value.copy(hot);
+    emblemMat.uniforms.uDeep.value.copy(deep);
   }
 }
 function applyWidth(){
@@ -1801,6 +1910,7 @@ function wireCameraUI(){
   /* эффекты: свечение молний, свечение и плотность заливки */
   const fxDefs = [
     ['inBoltGlow','oBoltGlow','boltGlow',   v=>v.toFixed(2)+'×'],
+    ['inEmblemGlow','oEmblemGlow','emblemGlow', v=>v.toFixed(2)+'×'],
     ['inFillGlow','oFillGlow','fillGlow',   v=>v.toFixed(2)+'×'],
     ['inFillSpread','oFillSpread','fillSpread', v=>v.toFixed(2)+'×'],
     ['inFillBlur','oFillBlur','fillBlur', v=>v.toFixed(2)+'×']
@@ -2015,6 +2125,7 @@ function loop(){
   t += dt;
   updateCamera(dt);
   updateFill(dt);
+  updateEmblem();
   updateBolts(dt);
   updateBurst(dt);
   emberMat.uniforms.uTime.value = t;

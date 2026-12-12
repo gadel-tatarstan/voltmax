@@ -559,7 +559,9 @@ let fillGlowMat, glassFxMat, glassGroup, refractRT;
 let fillGlow;
 let emblemMat;
 let textGroup = null, textLines = [], textBlock = { w: 3.1, h: 3.34 };
-let textStartT = null, textSlide = -6;   // старт выезда: финальная вспышка молний
+let textStartT = null, textSlide = -6;   // старт выезда: когда молнии только начинают появляться
+let textEarlyDone = false;              // слоган уже тронулся в начале роста дуг
+const TEXT_EARLY_AT = 0.22;             // секунд после старта дуг: первые молнии только зажглись
 let fillStartT = 0, fillP = 0, fillDone = false;
 const FILL_DUR = 2.6;      // заполнение колбы (+30% к прежнему темпу)
 const WAVE_AMP = 0.0585;   // амплитуда волны поверхности (+30%)
@@ -1576,7 +1578,7 @@ function updateFill(dt){
     fillDone = true;
     introStartT = t;              // с этого момента — прежняя анимация молний
     introActive = true; finalDone = false; preSparkDone = false;
-    textStartT = null;            // заголовок ждёт финальной вспышки
+    textStartT = null; textEarlyDone = false;   // слоган тронетcя, как молнии начнут расти
     lightPulse += 24; bloomBoost = Math.max(bloomBoost, 0.2);
   }
 }
@@ -1620,7 +1622,7 @@ const TEXT_LINES = [
   { word:'MAX', h:1.46, color:'#fff8ef', track:-0.020 }
 ];
 const TEXT_GAP = 0.012;   // почти нулевой межстрочный интервал
-const TEXT_ROT_Y = 0.55, TEXT_ROT_Z = -0.21;
+const TEXT_ROT_Y = 0.55, TEXT_ROT_Z = 0;   // слова развёрнуты назад (Y), но строки идут ровно по линии камеры — без завала вправо (Z)
 /* подстройка слогана из пульта, отдельно для десктопа и мобильного:
    size — множитель к автоподбору, rotY/rotX/rotZ — добавки в градусах
    к повороту и наклонам, x/y/z — смещение от расчётной позиции */
@@ -1629,7 +1631,10 @@ const TEXT_TUNE = {
   mobile:  { size:1, rotY:0, rotX:0, rotZ:0, x:0, y:0, z:0 }
 };
 /* подстройка каждого слова отдельно: размер, наклон по всем осям и
-   смещение от расчётного места; наборы для десктопа и мобильного */
+   смещение от расчётного места; наборы для десктопа и мобильного.
+   «MAX» развёрнуто зеркально к «ВЫЖМИ»: локальный rotY компенсирует
+   поворот блока (десктоп +31.5° → итого −31.5°; мобильный +24° → −24°),
+   поэтому два слова повёрнуты перекрёстно, навстречу друг другу */
 const TEXT_WORD_TUNE = {
   desktop: TEXT_LINES.map(()=>({ size:1, rotX:0, rotY:0, rotZ:0, x:0, y:0, z:0 })),
   mobile:  TEXT_LINES.map(()=>({ size:1, rotX:0, rotY:0, rotZ:0, x:0, y:0, z:0 }))
@@ -1838,8 +1843,8 @@ function updateText(dt){
   const lx = 0.75 + Math.sin(t*37.0)*0.9*strike;
   const ly = -0.15 + Math.cos(t*29.5)*1.05*strike;
   textLightCol.set(params.glowColor).lerp(new THREE.Color(1, 0.96, 0.88), 0.30 + 0.55*strike);
-  /* строки вылетают сбоку из-за края экрана ровно в момент финальной вспышки
-     после того, как все дуги доросли */
+  /* строки вылетают сбоку из-за края экрана, как только молнии начинают
+     появляться, — текст стартует раньше финальной вспышки */
   const portrait = camera ? camera.aspect < 0.85 : false;
   const wordTune = portrait ? TEXT_WORD_TUNE.mobile : TEXT_WORD_TUNE.desktop;
   for (let i=0;i<textLines.length;i++){
@@ -2179,14 +2184,18 @@ function updateBolts(dt){
       const a0 = attachPoints[0];
       spawnBurst(a0.p, a0.d, 10, 0.8);
     }
+    if (!textEarlyDone && it >= TEXT_EARLY_AT){
+      textEarlyDone = true;
+      textStartT = t;             // молнии только начали появляться — вылетает заголовок
+      setScrollLock(false);       // слоган пошёл — открываем ручной скролл
+    }
     if (!finalDone && it >= finalAt){
       finalDone = true;
-      textStartT = t;             // дуги доросли — на вспышке вылетает заголовок
       for (const b of bolts){ b.spikeT = t + Math.random()*0.06; b.spikeAmp = 1.2 + Math.random()*0.9; }
       lightPulse += 70; bloomBoost = 0.6;
       rig.shake = Math.min(0.16, rig.shake + 0.1);
       flash(0.14);
-      setScrollLock(false);     // слоган пошёл — открываем ручной скролл
+      setScrollLock(false);
       for (let k=0;k<5;k++){
         const ap = attachPoints[Math.floor(Math.random()*attachPoints.length)];
         spawnBurst(ap.p, ap.d, 10, 1.6);
@@ -2246,7 +2255,7 @@ function wireScroll(){
 function restartScene(){
   t = 0; fillStartT = 0; fillP = 0; fillDone = false;
   introStartT = Infinity; introActive = false; finalDone = false; preSparkDone = false;
-  textStartT = null;
+  textStartT = null; textEarlyDone = false;
   bloomBoost = 0; lightPulse = 0;
   rig.p = 0; rig.pT = 0; rig.yawT = 0; rig.pitchT = 0;
   resetCamFly(); setScrollLock(true);
@@ -2525,7 +2534,7 @@ function wireUI(){
   });
   $('#btnReplay').addEventListener('click', ()=>{
     introStartT = t; introActive = true; finalDone = false; preSparkDone = false;
-    textStartT = null;
+    textStartT = null; textEarlyDone = false;
     startCamFly(t);        // повтор: камера снова едет из стартовой позы
     setScrollLock(true);
     for (const b of bolts){

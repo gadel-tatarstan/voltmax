@@ -134,6 +134,13 @@ body{
 .cp-glabel{font-size:9px; font-weight:800; letter-spacing:.3em; text-transform:uppercase;
   color:var(--accent); margin-bottom:8px; opacity:.9}
 .cp-row{margin-bottom:9px}
+.cp-two{display:flex; justify-content:space-between; align-items:center; gap:10px}
+.cp-two label{font-size:11.5px; font-weight:700; color:var(--hot); letter-spacing:.03em}
+.cp-select{font-family:'Manrope'; font-size:11px; font-weight:700; color:var(--hot);
+  background:rgba(255,255,255,.05); border:1px solid var(--line-mix); border-radius:7px;
+  padding:5px 8px; max-width:148px; cursor:pointer}
+.cp-select:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+.cp-select option{background:#0b0d14; color:#fff6ea}
 .cp-color{display:flex; justify-content:space-between; align-items:center; gap:10px}
 .cp-color label{font-size:11.5px; font-weight:700; color:var(--hot); letter-spacing:.03em}
 /* Плашка цвета: системный пикер не используем — его окно уезжает
@@ -334,38 +341,32 @@ input[type=range]:focus-visible{outline:2px solid var(--accent); outline-offset:
         <input type="range" id="inFillBlur" min="0.4" max="2.2" step="0.02" value="2.2"></div>
     </div>
     <div class="cp-group">
-      <div class="cp-glabel">Слоган · десктоп</div>
-      <div class="cp-row"><div class="cp-top"><label for="tDSize">Размер</label><output id="oTDSize">1.00×</output></div>
-        <input type="range" id="tDSize" min="0.4" max="2.5" step="0.01" value="1"></div>
-      <div class="cp-row"><div class="cp-top"><label for="tDRotY">Поворот · Y</label><output id="oTDRotY">0°</output></div>
-        <input type="range" id="tDRotY" min="-60" max="60" step="1" value="0"></div>
-      <div class="cp-row"><div class="cp-top"><label for="tDRotX">Наклон · X</label><output id="oTDRotX">0°</output></div>
-        <input type="range" id="tDRotX" min="-45" max="45" step="1" value="0"></div>
-      <div class="cp-row"><div class="cp-top"><label for="tDRotZ">Завал · Z</label><output id="oTDRotZ">0°</output></div>
-        <input type="range" id="tDRotZ" min="-45" max="45" step="1" value="0"></div>
-      <div class="cp-row"><div class="cp-top"><label for="tDX">Конечная позиция · X</label><output id="oTDX">0.00</output></div>
-        <input type="range" id="tDX" min="-4" max="4" step="0.02" value="0"></div>
-      <div class="cp-row"><div class="cp-top"><label for="tDY">Конечная позиция · Y</label><output id="oTDY">0.00</output></div>
-        <input type="range" id="tDY" min="-3" max="3" step="0.02" value="0"></div>
-      <div class="cp-row"><div class="cp-top"><label for="tDZ">Конечная позиция · Z</label><output id="oTDZ">0.00</output></div>
-        <input type="range" id="tDZ" min="-3" max="3" step="0.02" value="0"></div>
-    </div>
-    <div class="cp-group">
-      <div class="cp-glabel">Слоган · мобильный</div>
-      <div class="cp-row"><div class="cp-top"><label for="tMSize">Размер</label><output id="oTMSize">1.00×</output></div>
-        <input type="range" id="tMSize" min="0.4" max="2.5" step="0.01" value="1"></div>
-      <div class="cp-row"><div class="cp-top"><label for="tMRotY">Поворот · Y</label><output id="oTMRotY">0°</output></div>
-        <input type="range" id="tMRotY" min="-60" max="60" step="1" value="0"></div>
-      <div class="cp-row"><div class="cp-top"><label for="tMRotX">Наклон · X</label><output id="oTMRotX">0°</output></div>
-        <input type="range" id="tMRotX" min="-45" max="45" step="1" value="0"></div>
-      <div class="cp-row"><div class="cp-top"><label for="tMRotZ">Завал · Z</label><output id="oTMRotZ">0°</output></div>
-        <input type="range" id="tMRotZ" min="-45" max="45" step="1" value="0"></div>
-      <div class="cp-row"><div class="cp-top"><label for="tMX">Конечная позиция · X</label><output id="oTMX">0.00</output></div>
-        <input type="range" id="tMX" min="-4" max="4" step="0.02" value="0"></div>
-      <div class="cp-row"><div class="cp-top"><label for="tMY">Конечная позиция · Y</label><output id="oTMY">0.00</output></div>
-        <input type="range" id="tMY" min="-3" max="3" step="0.02" value="0"></div>
-      <div class="cp-row"><div class="cp-top"><label for="tMZ">Конечная позиция · Z</label><output id="oTMZ">0.00</output></div>
-        <input type="range" id="tMZ" min="-3" max="3" step="0.02" value="0"></div>
+      <div class="cp-glabel">Слоган</div>
+      <div class="cp-row cp-two"><label for="tMode">Экран</label>
+        <select id="tMode" class="cp-select">
+          <option value="desktop">Десктоп</option>
+          <option value="mobile">Мобильный</option>
+        </select></div>
+      <div class="cp-row cp-two"><label for="tWord">Что настраиваем</label>
+        <select id="tWord" class="cp-select">
+          <option value="block">Весь слоган</option>
+          <option value="0">Слово 1 · ВЫЖМИ</option>
+          <option value="1">Слово 2 · MAX</option>
+        </select></div>
+      <div class="cp-row"><div class="cp-top"><label for="tSize">Размер</label><output id="oTSize">1.00×</output></div>
+        <input type="range" id="tSize" min="0.4" max="3" step="0.01" value="1"></div>
+      <div class="cp-row"><div class="cp-top"><label for="tRotX">Наклон · X</label><output id="oTRotX">0°</output></div>
+        <input type="range" id="tRotX" min="-90" max="90" step="1" value="0"></div>
+      <div class="cp-row"><div class="cp-top"><label for="tRotY">Поворот · Y</label><output id="oTRotY">0°</output></div>
+        <input type="range" id="tRotY" min="-180" max="180" step="1" value="0"></div>
+      <div class="cp-row"><div class="cp-top"><label for="tRotZ">Завал · Z</label><output id="oTRotZ">0°</output></div>
+        <input type="range" id="tRotZ" min="-180" max="180" step="1" value="0"></div>
+      <div class="cp-row"><div class="cp-top"><label for="tX">Позиция · X</label><output id="oTX">0.00</output></div>
+        <input type="range" id="tX" min="-4" max="4" step="0.02" value="0"></div>
+      <div class="cp-row"><div class="cp-top"><label for="tY">Позиция · Y</label><output id="oTY">0.00</output></div>
+        <input type="range" id="tY" min="-3" max="3" step="0.02" value="0"></div>
+      <div class="cp-row"><div class="cp-top"><label for="tZ">Позиция · Z</label><output id="oTZ">0.00</output></div>
+        <input type="range" id="tZ" min="-3" max="3" step="0.02" value="0"></div>
     </div>
     <code id="camReadout"></code>
     <div class="cp-actions">
@@ -1580,8 +1581,8 @@ function buildLights(){
    (uLight) и тёплый свет жидкости (uLiquid). Появление — маска снизу
    вверх со светящейся кромкой, как в экшн-типографике. */
 const TEXT_LINES = [
-  { word:'ЖМИ', h:1.42, color:'#ffc21e', track:-0.030 },
-  { word:'на',  h:0.54, color:'#fff6ea', track: 0.060 },
+  { word:'ВЫЖМИ', h:1.42, color:'#ffc21e', track:-0.030 },
+  //{ word:'на',  h:0.54, color:'#fff6ea', track: 0.060 },
   { word:'MAX', h:1.46, color:'#fff8ef', track:-0.020 }
 ];
 const TEXT_GAP = 0.012;   // почти нулевой межстрочный интервал
@@ -1592,6 +1593,12 @@ const TEXT_ROT_Y = 0.55, TEXT_ROT_Z = -0.21;
 const TEXT_TUNE = {
   desktop: { size:1, rotY:0, rotX:0, rotZ:0, x:0, y:0, z:0 },
   mobile:  { size:1, rotY:0, rotX:0, rotZ:0, x:0, y:0, z:0 }
+};
+/* подстройка каждого слова отдельно: размер, наклон по всем осям и
+   смещение от расчётного места; наборы для десктопа и мобильного */
+const TEXT_WORD_TUNE = {
+  desktop: TEXT_LINES.map(()=>({ size:1, rotX:0, rotY:0, rotZ:0, x:0, y:0, z:0 })),
+  mobile:  TEXT_LINES.map(()=>({ size:1, rotX:0, rotY:0, rotZ:0, x:0, y:0, z:0 }))
 };
 const TEXT_FONT = '"Compacta LT Black P Cyrillic", Oswald, Manrope, system-ui, sans-serif';
 const TEXT_VERT = `
@@ -1799,8 +1806,11 @@ function updateText(dt){
   textLightCol.set(params.glowColor).lerp(new THREE.Color(1, 0.96, 0.88), 0.30 + 0.55*strike);
   /* строки вылетают сбоку из-за края экрана ровно в момент финальной вспышки
      после того, как все дуги доросли */
+  const portrait = camera ? camera.aspect < 0.85 : false;
+  const wordTune = portrait ? TEXT_WORD_TUNE.mobile : TEXT_WORD_TUNE.desktop;
   for (let i=0;i<textLines.length;i++){
     const line = textLines[i];
+    const wt = wordTune[i] || { size:1, rotX:0, rotY:0, rotZ:0, x:0, y:0, z:0 };
     const p = textStartT == null ? 0 : clamp((t - textStartT - i*0.085)/0.52, 0, 1);
     const e = 1 - Math.pow(1 - p, 5);          // резкий экшн-выброс + мягкая посадка
     line.mat.uniforms.uReveal.value = 1;
@@ -1810,10 +1820,12 @@ function updateText(dt){
     line.mat.uniforms.uLightPos.value.set(lx, ly, 0.2);
     line.mat.uniforms.uGain.value = 1.05 + 0.55*(1 - e);   // буквы «раскалены» на влёте
     line.mesh.visible = p > 0.0001;
-    line.mesh.position.x = textSlide * (1 - e);
-    line.mesh.position.y = line.y;
-    line.mesh.position.z = 0;
-    line.mesh.rotation.z = (1 - e) * -0.26;    // доворот по ходу выезда
+    line.mesh.position.x = textSlide * (1 - e) + wt.x;
+    line.mesh.position.y = line.y + wt.y;
+    line.mesh.position.z = wt.z;
+    line.mesh.rotation.set(wt.rotX*DEG, wt.rotY*DEG,
+      (1 - e) * -0.26 + wt.rotZ*DEG);    // доворот по ходу выезда + настройка
+    line.mesh.scale.setScalar(wt.size);
   }
 }
 function buildBackground(){
@@ -2216,40 +2228,50 @@ function wireCameraUI(){
       fill(inp); readout();
     });
   }
-  /* слоган: отдельные наборы для десктопа и мобильного —
-     размер, поворот, наклоны по X/Z, конечная позиция */
-  const tuneSets = [
-    ['desktop', [
-      ['tDSize','oTDSize','size', v=>v.toFixed(2)+'×'],
-      ['tDRotY','oTDRotY','rotY', v=>Math.round(v)+'°'],
-      ['tDRotX','oTDRotX','rotX', v=>Math.round(v)+'°'],
-      ['tDRotZ','oTDRotZ','rotZ', v=>Math.round(v)+'°'],
-      ['tDX','oTDX','x', v=>v.toFixed(2)],
-      ['tDY','oTDY','y', v=>v.toFixed(2)],
-      ['tDZ','oTDZ','z', v=>v.toFixed(2)]
-    ]],
-    ['mobile', [
-      ['tMSize','oTMSize','size', v=>v.toFixed(2)+'×'],
-      ['tMRotY','oTMRotY','rotY', v=>Math.round(v)+'°'],
-      ['tMRotX','oTMRotX','rotX', v=>Math.round(v)+'°'],
-      ['tMRotZ','oTMRotZ','rotZ', v=>Math.round(v)+'°'],
-      ['tMX','oTMX','x', v=>v.toFixed(2)],
-      ['tMY','oTMY','y', v=>v.toFixed(2)],
-      ['tMZ','oTMZ','z', v=>v.toFixed(2)]
-    ]]
+  /* слоган: один набор слайдеров на выбранный экран (десктоп/мобильный)
+     и выбранный элемент (весь слоган или одно слово) — компактно и удобно */
+  const tuneFields = [
+    ['tSize','oTSize','size', v=>v.toFixed(2)+'×'],
+    ['tRotX','oTRotX','rotX', v=>Math.round(v)+'°'],
+    ['tRotY','oTRotY','rotY', v=>Math.round(v)+'°'],
+    ['tRotZ','oTRotZ','rotZ', v=>Math.round(v)+'°'],
+    ['tX','oTX','x', v=>v.toFixed(2)],
+    ['tY','oTY','y', v=>v.toFixed(2)],
+    ['tZ','oTZ','z', v=>v.toFixed(2)]
   ];
-  for (const [mode, defs] of tuneSets){
-    for (const [id, out, key, fmt] of defs){
+  const tMode = $('#tMode'), tWord = $('#tWord');
+  /* список слов строим из TEXT_LINES, чтобы он не расходился со сценой */
+  tWord.innerHTML = '<option value="block">Весь слоган</option>' +
+    TEXT_LINES.map((l, i)=>`<option value="${i}">Слово ${i+1} · ${l.word}</option>`).join('');
+  const tuneTarget = ()=>{
+    const mode = tMode.value;
+    if (tWord.value === 'block') return TEXT_TUNE[mode];
+    return TEXT_WORD_TUNE[mode][parseInt(tWord.value, 10)] || null;
+  };
+  const syncTune = ()=>{
+    const tgt = tuneTarget();
+    if (!tgt) return;
+    for (const [id, out, key, fmt] of tuneFields){
       const inp = $('#'+id);
-      inp.addEventListener('input', ()=>{
-        TEXT_TUNE[mode][key] = parseFloat(inp.value);
-        $('#'+out).textContent = fmt(TEXT_TUNE[mode][key]);
-        fill(inp);
-        layoutText();
-      });
+      inp.value = tgt[key];
+      $('#'+out).textContent = fmt(tgt[key]);
       fill(inp);
     }
+  };
+  tMode.addEventListener('change', syncTune);
+  tWord.addEventListener('change', syncTune);
+  for (const [id, out, key, fmt] of tuneFields){
+    const inp = $('#'+id);
+    inp.addEventListener('input', ()=>{
+      const tgt = tuneTarget();
+      if (!tgt) return;
+      tgt[key] = parseFloat(inp.value);
+      $('#'+out).textContent = fmt(tgt[key]);
+      fill(inp);
+      layoutText();
+    });
   }
+  syncTune();
   /* эффекты: свечение молний, свечение и плотность заливки */
   const fxDefs = [
     ['inBoltGlow','oBoltGlow','boltGlow',   v=>v.toFixed(2)+'×'],

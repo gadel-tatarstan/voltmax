@@ -57,6 +57,8 @@ html{
   scrollbar-color:var(--accent) #07080c; scrollbar-width:thin;
   overscroll-behavior-y:none;
 }
+/* пока слоган не появился, ручной скролл заблокирован */
+html.scroll-lock, html.scroll-lock body{overflow:hidden}
 body{
   background:var(--bg); color:var(--hot);
   font-family:'Manrope',system-ui,sans-serif;
@@ -514,6 +516,17 @@ const CAM_DEFAULTS = {
   fov: FOV
 };
 const camCfg = { ...CAM_DEFAULTS };
+/* Стартовая поза вступительного кадра: широкая, чуть сбоку.
+   Как только колба начинает заполняться, камера плавно (ease-in-out)
+   едет к camCfg и приезжает ровно к вспышке после роста молний. */
+const INTRO_CAM = { x:0, y:0.12, z:11.1, yaw:-20, pitch:0, roll:10, fov:55 };
+/* dolly zoom на время полёта: в середине пути камера на 20% ближе, а угол
+   шире на те же 20% — размер колбы идёт по обычному пути, а перспектива
+   фона плывёт. В начале и в конце полёта добавки нет. */
+const DOLLY_ZOOM = 0.20;
+const camPose = { ...INTRO_CAM };
+const camFly = { started:false, startT:0, endT:0 };
+let scrollLocked = true;   // ручной скролл закрыт, пока слоган не появился
 
 /* Жёстко зафиксированные параметры сцены */
 const params = {
@@ -562,6 +575,25 @@ let idleAt = 5, finalAt = 4, bloomBoost = 0, lightPulse = 0;
 let W = innerWidth, H = innerHeight, maxScroll = 1;
 const DESCENT = 9.8; // глубина спуска камеры при прокрутке
 const rig = { p:0, pT:0, yaw:0, yawT:0, pitch:0, pitchT:0, shake:0 };
+function setScrollLock(v){
+  scrollLocked = v;
+  document.documentElement.classList.toggle('scroll-lock', v);
+  if (v) scrollTo({top:0, behavior:'auto'});
+}
+/* момент финальной вспышки (после роста молний) — конец полёта камеры */
+function flashTimeHint(){
+  const base = introStartT === Infinity ? fillStartT + FILL_DUR + FILL_HOLD : introStartT;
+  return base + finalAt;
+}
+function startCamFly(startT){
+  camFly.started = true;
+  camFly.startT = startT;
+  camFly.endT = Math.max(startT + 0.4, flashTimeHint());
+}
+function resetCamFly(){ camFly.started = false; camFly.startT = 0; camFly.endT = 0; }
+/* кривая полёта: быстрый разгон (движение видно сразу) и мягкое торможение
+   в конечной позе; ease-in-out по форме, но без долгой «мёртвой» зоны в начале */
+function camFlightEase(u){ return easeInOutSoft(Math.pow(clamp(u, 0, 1), 0.6)); }
 const tmpV = { a:null, sph:null, pos:null, tgt:null, off:null };
 let burstData = null;
 let toastTimer = 0;
@@ -1496,7 +1528,7 @@ function buildEmblem(){
   });
   const mesh = new THREE.Mesh(geo, emblemMat);
   mesh.renderOrder = 11; mesh.frustumCulled = false;
-  glassGroup.add(mesh);
+    glassGroup.add(mesh);
 }
 function updateEmblem(){
   if (!emblemMat) return;
@@ -1509,6 +1541,8 @@ function updateEmblem(){
 /* Заполнение колбы: светящийся объём растёт от дна до горловины. */
 function updateFill(dt){
   fillP = easeInOutSoft((t - fillStartT)/FILL_DUR);
+  /* колба только начинает заполняться — сразу стартуем полёт камеры */
+  if (!camFly.started && fillP > 0) startCamFly(t);
   const hh = FILL_MAX*fillP;
   if (fillMesh){
     fillMesh.scale.y = Math.max(0.0001, fillP);
@@ -2033,19 +2067,39 @@ function updateCamera(dt){
   rig.yaw += (rig.yawT - rig.yaw)*ko;
   rig.pitch += (rig.pitchT - rig.pitch)*ko;
 
+  /* вступительный полёт камеры: от INTRO_CAM к текущим значениям пульта */
+  const e = camFly.started
+    ? camFlightEase((t - camFly.startT)/Math.max(0.001, camFly.endT - camFly.startT))
+    : 0;
+  camPose.x = lerp(INTRO_CAM.x, camCfg.x, e);
+  camPose.y = lerp(INTRO_CAM.y, camCfg.y, e);
+  camPose.z = lerp(INTRO_CAM.z, camCfg.z, e);
+  camPose.yaw = lerp(INTRO_CAM.yaw, camCfg.yaw, e);
+  camPose.pitch = lerp(INTRO_CAM.pitch, camCfg.pitch, e);
+  camPose.roll = lerp(INTRO_CAM.roll, camCfg.roll, e);
+  camPose.fov = lerp(INTRO_CAM.fov, camCfg.fov, e);
+  /* dolly zoom: компенсация дистанции и угла встречно, только в полёте.
+     Произведение dist·tan(fov/2) держим по исходной кривой, поэтому
+     конечный размер колбы не меняется, плывёт лишь перспектива. */
+  if (!reducedMotion && e > 0 && e < 1){
+    const k = 1 - DOLLY_ZOOM * Math.sin(e * Math.PI);
+    camPose.z *= k;
+    camPose.fov = 2 * Math.atan(Math.tan(camPose.fov * DEG / 2) / k) / DEG;
+  }
+
   const portrait = W/H < 0.8;
-  const fov = camCfg.fov + (portrait ? REF_P_ADD : 0);
-  const dist = camCfg.z * (portrait ? PORTRAIT_DIST_MUL : 1);
-  const y = camCfg.y - DESCENT * rig.p * params.parallax; // только вниз
-  tmpV.pos.set(camCfg.x, y, dist);
+  const fov = camPose.fov + (portrait ? REF_P_ADD : 0);
+  const dist = camPose.z * (portrait ? PORTRAIT_DIST_MUL : 1);
+  const y = camPose.y - DESCENT * rig.p * params.parallax; // только вниз
+  tmpV.pos.set(camPose.x, y, dist);
   // цель сдвигается вместе с камерой по X: ось X — поперечный сдвиг вида,
   // как у Y, а не разворот в сторону ячейки (этим занимается yaw)
-  tmpV.tgt.set(camCfg.x, y - 0.12, 0);
+  tmpV.tgt.set(camPose.x, y - 0.12, 0);
 
   tmpV.off.copy(tmpV.pos).sub(tmpV.tgt);
   tmpV.sph.setFromVector3(tmpV.off);
-  tmpV.sph.theta += camCfg.yaw*DEG + rig.yaw;
-  tmpV.sph.phi = clamp(tmpV.sph.phi - camCfg.pitch*DEG + rig.pitch, 0.3, Math.PI - 0.3);
+  tmpV.sph.theta += camPose.yaw*DEG + rig.yaw;
+  tmpV.sph.phi = clamp(tmpV.sph.phi - camPose.pitch*DEG + rig.pitch, 0.3, Math.PI - 0.3);
   tmpV.sph.radius = Math.max(0.5, tmpV.sph.radius);
   tmpV.off.setFromSpherical(tmpV.sph);
   tmpV.pos.copy(tmpV.tgt).add(tmpV.off);
@@ -2064,7 +2118,7 @@ function updateCamera(dt){
   }
   camera.position.copy(tmpV.pos);
   camera.lookAt(tmpV.tgt);
-  camera.rotateZ(camCfg.roll*DEG);
+  camera.rotateZ(camPose.roll*DEG);
   if (Math.abs(camera.fov - fov) > 0.01){ camera.fov = fov; camera.updateProjectionMatrix(); }
   const buf = renderer.getDrawingBufferSize(tmpV.a);
   const uScale = buf.y / (2*Math.tan(camera.fov*Math.PI/360));
@@ -2132,6 +2186,7 @@ function updateBolts(dt){
       lightPulse += 70; bloomBoost = 0.6;
       rig.shake = Math.min(0.16, rig.shake + 0.1);
       flash(0.14);
+      setScrollLock(false);     // слоган пошёл — открываем ручной скролл
       for (let k=0;k<5;k++){
         const ap = attachPoints[Math.floor(Math.random()*attachPoints.length)];
         spawnBurst(ap.p, ap.d, 10, 1.6);
@@ -2176,7 +2231,13 @@ function wirePointer(){
   cv.addEventListener('contextmenu', e=>e.preventDefault());
 }
 function wireScroll(){
-  addEventListener('scroll', ()=>{ rig.pT = clamp(scrollY/maxScroll, 0, 1); }, {passive:true});
+  addEventListener('scroll', ()=>{
+    if (scrollLocked){ if (scrollY !== 0) scrollTo({top:0, behavior:'auto'}); return; }
+    rig.pT = clamp(scrollY/maxScroll, 0, 1);
+  }, {passive:true});
+  /* дополнительная защита: колесо и палец не прокручивают страницу */
+  addEventListener('wheel', e=>{ if (scrollLocked) e.preventDefault(); }, {passive:false});
+  addEventListener('touchmove', e=>{ if (scrollLocked) e.preventDefault(); }, {passive:false});
   addEventListener('resize', applySize);
 }
 
@@ -2188,6 +2249,7 @@ function restartScene(){
   textStartT = null;
   bloomBoost = 0; lightPulse = 0;
   rig.p = 0; rig.pT = 0; rig.yawT = 0; rig.pitchT = 0;
+  resetCamFly(); setScrollLock(true);
   buildField(); recolor();
   scrollTo({top:0, behavior:'auto'});
   toast('Анимация перезапущена');
@@ -2464,6 +2526,8 @@ function wireUI(){
   $('#btnReplay').addEventListener('click', ()=>{
     introStartT = t; introActive = true; finalDone = false; preSparkDone = false;
     textStartT = null;
+    startCamFly(t);        // повтор: камера снова едет из стартовой позы
+    setScrollLock(true);
     for (const b of bolts){
       b.lit=false; b.grown=false; b.birth=-99; b.spikeT=-99;
       b.geo.setDrawRange(0,0);
@@ -2583,6 +2647,7 @@ async function boot(){
 
     wirePointer(); wireScroll(); wireCameraUI();
     applySize();
+    resetCamFly(); setScrollLock(true);
     rig.pT = clamp(scrollY/maxScroll, 0, 1); rig.p = rig.pT;
     updateCamera(0.016);
     composer.render();

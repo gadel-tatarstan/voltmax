@@ -55,10 +55,17 @@
 *{box-sizing:border-box; margin:0; padding:0}
 html{
   scrollbar-color:var(--accent) #07080c; scrollbar-width:thin;
+  scrollbar-gutter:stable;
   overscroll-behavior-y:none;
 }
-/* пока слоган не появился, ручной скролл заблокирован */
+/* Жёсткая блокировка скролла, пока слоган не появился.
+   body фиксируем position:fixed — тогда скроллить физически нечего:
+   страница не уходит вниз даже на долю кадра, и ползунок бара не дёргается.
+   scrollbar-gutter:stable на html выше: когда body отпустят и бар появится,
+   ширина страницы не изменится. JS-блокировки (wheel/touchmove/keydown)
+   остаются страховкой на случай, если CSS не применился. */
 html.scroll-lock, html.scroll-lock body{overflow:hidden}
+html.scroll-lock body{position:fixed; inset:0; width:100%}
 body{
   background:var(--bg); color:var(--hot);
   font-family:'Manrope',system-ui,sans-serif;
@@ -219,8 +226,6 @@ input[type=range]:focus-visible{outline:2px solid var(--accent); outline-offset:
   transition:opacity .7s ease}
 #loader.done{opacity:0; pointer-events:none}
 .load-bolt{filter:drop-shadow(0 0 16px var(--acc-glow))}
-.load-bolt path{stroke-dasharray:220; stroke-dashoffset:220; animation:draw 1.6s ease-in-out infinite}
-@keyframes draw{0%{stroke-dashoffset:220}55%{stroke-dashoffset:0}100%{stroke-dashoffset:-220}}
 .load-bar{width:210px; height:3px; border-radius:3px; background:rgba(255,255,255,.07); overflow:hidden}
 .load-bar i{display:block; height:100%; width:40%; border-radius:3px;
   background:linear-gradient(90deg,transparent,var(--accent),var(--hot));
@@ -238,7 +243,7 @@ input[type=range]:focus-visible{outline:2px solid var(--accent); outline-offset:
   #toast{bottom:calc(42vh + 20px)}
 }
 @media (prefers-reduced-motion:reduce){
-  .load-bolt path,.load-bar i,.cp-dot{animation:none}
+  .load-bar i,.cp-dot{animation:none}
 }
 
 /* ============================================================
@@ -2053,7 +2058,9 @@ function applyFog(){
   for (const b of bolts) for (const h of b.halos) h.mat.uniforms.uFog.value = params.fog;
 }
 function applySize(){
-  W = innerWidth; H = innerHeight;
+  /* Ширину берём из clientWidth (с резервом под скролл-бар), а не из innerWidth:
+     при снятии блокировки скролл-бар появляется, но сцена не меняет размер. */
+  W = document.documentElement.clientWidth || innerWidth; H = innerHeight;
   const pr = Math.min(devicePixelRatio||1, 2); // максимальное качество
   renderer.setPixelRatio(pr); renderer.setSize(W, H);
   composer.setPixelRatio(pr); composer.setSize(W, H);
@@ -2247,6 +2254,12 @@ function wireScroll(){
   /* дополнительная защита: колесо и палец не прокручивают страницу */
   addEventListener('wheel', e=>{ if (scrollLocked) e.preventDefault(); }, {passive:false});
   addEventListener('touchmove', e=>{ if (scrollLocked) e.preventDefault(); }, {passive:false});
+  /* клавиши скролла тоже не должны двигать страницу при блокировке:
+     иначе после нажатия сработает scroll → 0, но будет виден прыжок */
+  addEventListener('keydown', e=>{
+    if (!scrollLocked) return;
+    if (['ArrowDown','ArrowUp','PageDown','PageUp','Home','End',' '].includes(e.key)) e.preventDefault();
+  });
   addEventListener('resize', applySize);
 }
 

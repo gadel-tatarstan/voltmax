@@ -86,7 +86,7 @@ body{
 
 #spacer{height:460vh; pointer-events:none}
 #stage{position:fixed; inset:0; z-index:0}
-#stage canvas{display:block; width:100%; height:100%; touch-action:pan-y; cursor:pointer; user-select:none; -webkit-user-select:none}
+#stage canvas{display:block; width:100%; height:100%; touch-action:pan-y; cursor:pointer; user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent}
 .vignette{position:fixed; inset:0; z-index:20; pointer-events:none;
   background:
     radial-gradient(ellipse 120% 90% at 50% 44%, transparent 52%, rgba(0,0,0,.52) 100%),
@@ -225,22 +225,22 @@ input[type=range]:focus-visible{outline:2px solid var(--accent); outline-offset:
    колбе в стартовом кадре: при снятии прелоадера переход бесшовный.
    Расчёт: знак высотой 0.776 на стартовой позе камеры
    (INTRO_CAM с dolly zoom: z=16.1, fov≈39.5°; в портрете z×1.34, fov+8)
-   занимает 7.08% высоты экрана на десктопе и 4.25% в портрете; центр
-   знака всего на 0.18vh / 0.11vh выше центра экрана. SVG-молния в
+   занимает 7.08% высоты экрана на десктопе и 4.43% в портрете; центр
+   знака на 0.18vh / 0.11vh выше центра экрана (минус по Y). SVG-молния в
    viewBox 30×30 занимает 26/30 высоты блока, поэтому блок крупнее
-   самого знака: 8.17vh на десктопе, 4.91vh в портрете. Блок центрируем
-   на экране, а саму молнию сдвигаем вниз на пол gap плюс микро-сдвиг
-   центра знака (12px + остаток) — итого translateY ниже. */
+   самого знака: 8.17vh на десктопе, 5.11vh в портрете. Блок центрируем
+   на экране, а саму молнию сдвигаем вниз только на пол gap (12px):
+   оставшиеся 1.5px до центра знака даёт сама полоса под молнией. */
 #loader{position:fixed; inset:0; z-index:100; background:var(--bg);
   display:flex; flex-direction:column; align-items:center; justify-content:center; gap:24px;
   transition:opacity .7s ease}
 #loader.done{opacity:0; pointer-events:none}
 .load-bolt{width:8.17vh; height:8.17vh; display:block;
   filter:drop-shadow(0 0 16px var(--acc-glow));
-  transform:translateY(calc(12px + 0.18vh))}
+  transform:translateY(12px)}
 @media (max-aspect-ratio: 4/5){
-  .load-bolt{width:4.91vh; height:4.91vh;
-    transform:translateY(calc(12px + 0.11vh))}
+  .load-bolt{width:5.11vh; height:5.11vh;
+    transform:translateY(12px)}
 }
 .load-bar{width:210px; height:3px; border-radius:3px; background:rgba(255,255,255,.07); overflow:hidden}
 .load-bar i{display:block; height:100%; width:40%; border-radius:3px;
@@ -584,7 +584,7 @@ let THREE, EffectComposer, RenderPass, UnrealBloomPass, OutputPass;
 let renderer, scene, camera, composer, bloomPass, clock;
 let cell, warmLight, rimLight, bgMat;
 let glassFresnelMat, fillMesh, fillMeshMat, fillSurf, fillSurfMat;
-let fillGlowMat, glassFxMat, glassGroup, refractRT;
+let fillGlowMat, glassFxMat, glassGroup, glassHitProxy, refractRT;
 let fillGlow;
 let emblemMat;
 let textGroup = null, textLines = [], textBlock = { w: 3.1, h: 3.34 };
@@ -1378,6 +1378,12 @@ function buildCell(){
   const glass = new THREE.Mesh(new THREE.LatheGeometry(roundedGlassProfile(r, h, glassFillet), 72), glassMat);
   glass.renderOrder = 7;
   glassGroup = new THREE.Group(); cell.add(glassGroup); glassGroup.add(glass);
+  /* Невидимая область колбы для проверки попадания: точный цилиндр корпуса
+     (радиус r, высота h), а не слои стекла. Луч по ней не цепляется за
+     френель/glassFx и подложку эмблемы и не срабатывает мимо колбы. */
+  glassHitProxy = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 32), new THREE.MeshBasicMaterial());
+  glassHitProxy.material.visible = false;   // не рисуется, но участвует в raycast
+  cell.add(glassHitProxy);
   glassFresnelMat = new THREE.ShaderMaterial({
     vertexShader:FILL_VERT, fragmentShader:GLASS_FRAG,
     uniforms:{ uColor:{value:new THREE.Color(0xffb347)}, uIntensity:{value:0.85} },
@@ -2289,21 +2295,44 @@ function cascade(){
     spawnBurst(ap.p, ap.d, 10, 1.5);
   }
 }
-/* Камера мышью/пальцем не управляется: клик по сцене только запускает разряд.
-   Ракурс задаётся исключительно пультом. */
+/* Разряд — только по клику/тапу на стеклянную колбу.
+   Камера мышью/пальцем не управляется, ракурс задаётся пультом.
+   Попадание проверяем лучом только по основной стеклянной оболочке:
+   оболочка френеля, glassFx и подложка эмблемы не участвуют — иначе
+   луч цепляется за внутренние слои и колба кажется шире видимой.
+   Пустой фон и молнии клик тоже не запускают. */
+/* THREE подгружается динамически, поэтому луч создаём лениво при первом нажатии */
+let clickRay = null, clickNdc = null;
+function hitGlass(e){
+  if (!camera || !THREE) return false;
+  /* проверяем только невидимую область колбы (цилиндр корпуса);
+     запасной путь — основная стеклянная оболочка */
+  const target = glassHitProxy || (glassGroup && glassGroup.children[0]);
+  if (!target) return false;
+  if (!clickRay) { clickRay = new THREE.Raycaster(); clickNdc = new THREE.Vector2(); }
+  const r = renderer.domElement.getBoundingClientRect();
+  if (!r.width || !r.height) return false;
+  clickNdc.set(((e.clientX - r.left) / r.width) * 2 - 1,
+               -((e.clientY - r.top) / r.height) * 2 + 1);
+  clickRay.setFromCamera(clickNdc, camera);
+  return clickRay.intersectObject(target, false).length > 0;
+}
 function wirePointer(){
   const cv = renderer.domElement;
-  let sx=0, sy=0, downT=0, down=false;
+  let sx=0, sy=0, downT=0, down=false, downOnGlass=false;
   cv.addEventListener('pointerdown', e=>{
     down=true; sx=e.clientX; sy=e.clientY; downT=performance.now();
+    downOnGlass = hitGlass(e);
   });
   cv.addEventListener('pointerup', e=>{
     const tap = down && Math.abs(e.clientX-sx)+Math.abs(e.clientY-sy) < 8
       && performance.now()-downT < 450;
     down=false;
-    if (tap) cascade();
+    /* разряд — только если нажали и отпустили по самой колбе */
+    if (tap && downOnGlass && hitGlass(e)) cascade();
+    downOnGlass = false;
   });
-  cv.addEventListener('pointercancel', ()=>{ down=false; });
+  cv.addEventListener('pointercancel', ()=>{ down=false; downOnGlass=false; });
   cv.addEventListener('contextmenu', e=>e.preventDefault());
 }
 function wireScroll(){

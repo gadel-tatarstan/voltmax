@@ -1694,8 +1694,12 @@ const TEXT_TUNE = {
    поворот блока (десктоп +31.5° → итого −31.5°; мобильный +24° → −24°),
    поэтому два слова повёрнуты перекрёстно, навстречу друг другу */
 const TEXT_WORD_TUNE = {
-  desktop: TEXT_LINES.map(()=>({ size:1, rotX:0, rotY:0, rotZ:0, x:0, y:0, z:0 })),
-  mobile:  TEXT_LINES.map(()=>({ size:1, rotX:0, rotY:0, rotZ:0, x:0, y:0, z:0 }))
+  desktop: TEXT_LINES.map((l,i)=> i===1
+    ? { size:1.8, rotX:0, rotY:0, rotZ:0, x:-0.04, y:-0.7, z:0 }
+    : { size:1, rotX:0, rotY:0, rotZ:0, x:0, y:0, z:0 }),
+  mobile:  TEXT_LINES.map((l,i)=> i===1
+    ? { size:1.8, rotX:0, rotY:0, rotZ:0, x:-0.04, y:-0.7, z:0 }
+    : { size:1, rotX:0, rotY:0, rotZ:0, x:0, y:0, z:0 })
 };
 const TEXT_FONT = '"Compacta LT Black P Cyrillic", Oswald, Manrope, system-ui, sans-serif';
 const TEXT_VERT = `

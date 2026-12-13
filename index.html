@@ -220,12 +220,28 @@ input[type=range]:focus-visible{outline:2px solid var(--accent); outline-offset:
   opacity:0; transition:.3s ease}
 #toast.show{opacity:1; transform:translate(-50%,0)}
 
-/* ---------- loader (без текста) ---------- */
+/* ---------- loader (без текста) ----------
+   Молния прелоадера стоит в том же месте и того же размера, что знак на
+   колбе в стартовом кадре: при снятии прелоадера переход бесшовный.
+   Расчёт: знак высотой 0.776 на стартовой позе камеры
+   (INTRO_CAM с dolly zoom: z=16.1, fov≈39.5°; в портрете z×1.34, fov+8)
+   занимает 7.08% высоты экрана на десктопе и 4.25% в портрете; центр
+   знака всего на 0.18vh / 0.11vh выше центра экрана. SVG-молния в
+   viewBox 30×30 занимает 26/30 высоты блока, поэтому блок крупнее
+   самого знака: 8.17vh на десктопе, 4.91vh в портрете. Блок центрируем
+   на экране, а саму молнию сдвигаем вниз на пол gap плюс микро-сдвиг
+   центра знака (12px + остаток) — итого translateY ниже. */
 #loader{position:fixed; inset:0; z-index:100; background:var(--bg);
   display:flex; flex-direction:column; align-items:center; justify-content:center; gap:24px;
   transition:opacity .7s ease}
 #loader.done{opacity:0; pointer-events:none}
-.load-bolt{filter:drop-shadow(0 0 16px var(--acc-glow))}
+.load-bolt{width:8.17vh; height:8.17vh; display:block;
+  filter:drop-shadow(0 0 16px var(--acc-glow));
+  transform:translateY(calc(12px + 0.18vh))}
+@media (max-aspect-ratio: 4/5){
+  .load-bolt{width:4.91vh; height:4.91vh;
+    transform:translateY(calc(12px + 0.11vh))}
+}
 .load-bar{width:210px; height:3px; border-radius:3px; background:rgba(255,255,255,.07); overflow:hidden}
 .load-bar i{display:block; height:100%; width:40%; border-radius:3px;
   background:linear-gradient(90deg,transparent,var(--accent),var(--hot));
@@ -425,7 +441,7 @@ input[type=range]:focus-visible{outline:2px solid var(--accent); outline-offset:
 <div id="toast" role="status"></div>
 
 <div id="loader" aria-hidden="true">
-  <svg class="load-bolt" width="64" height="64" viewBox="0 0 30 30" fill="none">
+  <svg class="load-bolt" viewBox="0 0 30 30" fill="none">
     <path d="M17 2 7 17h6l-2 11L23 12h-7l1-10z" stroke="var(--accent)" stroke-width="1.4" stroke-linejoin="round"/>
   </svg>
   <div class="load-bar"><i></i></div>
@@ -1077,6 +1093,14 @@ function disposeField(){
 function buildField(){
   disposeField();
   const rng = mulberry32(SEED);
+  /* Дуги живут в мировом пространстве и строятся один раз, а колба на старте
+     стоит строго вертикально (наклон возвращается только во время полёта
+     камеры, см. updateCellIntro). Чтобы обхватные и поверхностные ветви не
+     тонули внутри колбы после наклона, строим поле по матрице финального
+     наклона — как было, когда колба всегда стояла наклонённой — и сразу
+     возвращаем текущий поворот колбы на место. */
+  const prevTilt = cell.rotation.clone();
+  cell.rotation.set(CELL_TILT.x, CELL_TILT.y, CELL_TILT.z);
   cell.updateMatrixWorld(true);
   const specs = mainSpecs(params.bolts);
   const order = specs.map((_,i)=>i);
@@ -1152,6 +1176,8 @@ function buildField(){
   finalAt = mainEnd;
   idleAt = maxEnd + 0.45;
   if (reducedMotion){ finalAt *= 0.6; idleAt *= 0.6; bolts.forEach(b=>{ b.delay*=0.6; b.dur*=0.6; }); }
+  cell.rotation.copy(prevTilt);
+  cell.updateMatrixWorld(true);
   applyWidth(); applyFog();
 }
 
